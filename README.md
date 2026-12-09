@@ -17,7 +17,7 @@ vocabulary, so it can be imported by anything that needs to work with CWL.
 - **CWL v1.0, v1.1, and v1.2** — documents declaring an older version are
   validated against that version's schema, then upgraded to v1.2 for execution
 - **Full execution engine** — scatter (all three methods), conditionals
-  (`when:`), subworkflows, Docker containers, CWL expressions, loops
+  (`when:`), subworkflows, Docker containers, CWL expressions
 - **Suspension and resume** — durable workflow execution with serializable run
   state
 - **Standalone Schema Salad engine** — `pkg/salad` is CWL-agnostic and

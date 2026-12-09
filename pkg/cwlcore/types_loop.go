@@ -128,9 +128,14 @@ func knownOutputMethod(method LoopOutputMethod) bool {
 	return method == "" || method == LoopLastIteration || method == LoopAllIterations
 }
 
-// loopError renders one broken loop rule for step.
+// loopError renders one broken loop rule for step, naming the step by its id within the document.
 func loopError(step *WorkflowStep, reason string) error {
-	return fmt.Errorf("%w on step %q: %s", ErrInvalidLoop, step.ID, reason)
+	name := step.ID
+	if _, fragment, found := strings.Cut(name, "#"); found {
+		name = fragment
+	}
+
+	return fmt.Errorf("%w on step %q: %s", ErrInvalidLoop, name, reason)
 }
 
 // loopOutputMethod maps a decoded outputMethod symbol, cwltool's or the CWL v1.3 alias, onto the typed value.

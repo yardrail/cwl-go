@@ -527,21 +527,22 @@ func loadDirectoryListing(
 		return dir, nil
 	}
 
-	var fsys WriteFS
+	// The listing is read from the root of fsys, so it must be rooted at the
+	// directory itself: ResolveOutputDirFS, not ResolveOutputFS, which roots
+	// at the parent for a File's sake. A resolver FS that is not a WriteFS is
+	// the local disk (os.DirFS), read through NewLocalDirFS as before so that
+	// symlinks are still resolved for cycle detection.
+	var fsys WriteFS = NewLocalDirFS(dir.Path())
 
 	if resolver != nil {
-		resolved, _, resolveErr := resolver.ResolveOutputFS(dir.Path())
+		resolved, resolveErr := resolver.ResolveOutputDirFS(dir.Path())
 		if resolveErr != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrLoadListing, dir.Path(), resolveErr)
 		}
 
 		if wfs, ok := resolved.(WriteFS); ok {
 			fsys = wfs
-		} else {
-			fsys = NewLocalDirFS(dir.Path())
 		}
-	} else {
-		fsys = NewLocalDirFS(dir.Path())
 	}
 
 	listed, err := outCollectDirectory(dir.Path(), mode, fsys, dir.Path(), sums)

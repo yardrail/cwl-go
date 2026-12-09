@@ -85,6 +85,7 @@ func execute(
 		EvalTimeout:         0,
 		MaxParallel:         0,
 		LenientRequirements: false,
+		NoComputeChecksum:   false,
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,

@@ -50,7 +50,7 @@ func TestOutCollectFileFS(t *testing.T) {
 		OutputEval: "", LoadListing: "", Glob: nil, LoadContents: false,
 	}
 
-	file, err := outCollectFile(fakeOutdir+"/"+testResultName, binding, mfs, fakeOutdir)
+	file, err := outCollectFile(fakeOutdir+"/"+testResultName, binding, mfs, fakeOutdir, outComputeChecksums, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestOutListDirectoryFS(t *testing.T) {
 		"sub/b.txt":       &fstest.MapFile{Data: []byte("bb")},
 	}}
 
-	dir, err := outListDirectory(fakeOutdir+"/sub", outShallowWalk, nil, mfs, fakeOutdir)
+	dir, err := outListDirectory(fakeOutdir+"/sub", outShallowWalk, nil, mfs, fakeOutdir, outComputeChecksums)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestOutFillListingsMapFS(t *testing.T) {
 	}
 	dir.SetPathAndLocation(fakeOutdir+"/sub", "file://"+fakeOutdir+"/sub")
 
-	outFillListings(dir, mfs, fakeOutdir)
+	outFillListings(dir, mfs, fakeOutdir, outComputeChecksums)
 
 	if dir.Listing == nil {
 		t.Fatal("listing should have been filled")
@@ -175,7 +175,7 @@ func TestOutFillListingsLocalUsesHostFS(t *testing.T) {
 
 	dir := outNewDirectory(tmpDir)
 
-	outFillListingsLocal(dir)
+	outFillListingsLocal(dir, outComputeChecksums)
 
 	if dir.Listing == nil {
 		t.Fatal("listing should have been filled via host FS")

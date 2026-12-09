@@ -51,6 +51,7 @@ This is the binary the `cwltest` conformance harness drives.
 cwl-run workflow.cwl job.json
 cwl-run -outdir results/ workflow.cwl job.json
 cwl-run -no-container tool.cwl          # skip Docker, run commands on the host
+cwl-run -no-compute-checksum tool.cwl   # outputs carry size, not a checksum read from the file
 ```
 
 ### cwl-validate

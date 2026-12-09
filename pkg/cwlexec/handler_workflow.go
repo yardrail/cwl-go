@@ -59,7 +59,7 @@ func (e subworkflowEnv) descend(sc cwlcore.StepContainer, cfg *Config) subworkfl
 }
 
 // childConfig derives config for a nested run, overriding OutDir, TmpDirPrefix, Logger, and Containers
-// from the call.
+// from the call. NoComputeChecksum holds if either the parent or the call sets it.
 func (e subworkflowEnv) childConfig(call *StepCall) *Config {
 	cfg := Config{
 		Logger:            nil,
@@ -78,6 +78,7 @@ func (e subworkflowEnv) childConfig(call *StepCall) *Config {
 		EvalTimeout:         0,
 		MaxParallel:         0,
 		LenientRequirements: false,
+		NoComputeChecksum:   false,
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,
@@ -92,6 +93,7 @@ func (e subworkflowEnv) childConfig(call *StepCall) *Config {
 	cfg.Containers = call.Containers
 	cfg.OutDir = call.OutDir
 	cfg.TmpDirPrefix = call.TmpDir
+	cfg.NoComputeChecksum = cfg.NoComputeChecksum || call.NoComputeChecksum
 
 	return &cfg
 }

@@ -85,6 +85,13 @@ func runObserved(t *testing.T, spec *wfSpec, values map[string]any) any {
 func runObservedWorkflow(t *testing.T, workflow *cwlcore.Workflow, values map[string]any) any {
 	t.Helper()
 
+	return runObservedConfigured(t, workflow, values, nil)
+}
+
+// runObservedConfigured is [runObservedWorkflow] under cfg.
+func runObservedConfigured(t *testing.T, workflow *cwlcore.Workflow, values map[string]any, cfg *Config) any {
+	t.Helper()
+
 	var seen any
 
 	// The sink publishes a placeholder rather than the value it was handed. Handing it back would
@@ -102,7 +109,7 @@ func runObservedWorkflow(t *testing.T, workflow *cwlcore.Workflow, values map[st
 		return Success(object(portA, values[call.StepID]))
 	})
 
-	runner, err := NewRunner(t.Context(), workflow, registry, nil)
+	runner, err := NewRunner(t.Context(), workflow, registry, cfg)
 	if err != nil {
 		t.Fatalf("NewRunner: unexpected error: %v", err)
 	}
@@ -371,6 +378,34 @@ func TestResolveInputsReadsADirectoryListing(t *testing.T) {
 	got := runLoading(t, loadingWorkflow(listingRun(cwlcore.LoadListingShallow)), makeDir(t, dirEntry))
 
 	assertDeepEqual(t, "listing", listingOf(t, got), []string{dirEntry})
+}
+
+// TestResolveInputsListsWithoutChecksumsWhenConfigured pins that a step input's listing honours
+// [Config.NoComputeChecksum]: its Files are sized but not hashed.
+func TestResolveInputsListsWithoutChecksumsWhenConfigured(t *testing.T) {
+	t.Parallel()
+
+	for _, skip := range []bool{false, true} {
+		workflow := buildWorkflow(loadingWorkflow(listingRun(cwlcore.LoadListingShallow)))
+		got := runObservedConfigured(t, workflow, object("p1", makeDir(t, dirEntry)),
+			&Config{NoComputeChecksum: skip})
+
+		dir, isDir := got.(*cwlcore.Directory)
+		if !isDir || len(dir.Listing) != 1 {
+			t.Fatalf("NoComputeChecksum=%v: step input = %#v, want a one-entry Directory", skip, got)
+		}
+
+		file, isFile := dir.Listing[0].(*cwlcore.File)
+		if !isFile {
+			t.Fatalf("NoComputeChecksum=%v: listing entry = %#v, want a File", skip, dir.Listing[0])
+		}
+
+		if hashed := file.Checksum != ""; hashed == skip {
+			t.Errorf("NoComputeChecksum=%v: checksum = %q", skip, file.Checksum)
+		}
+
+		assertDeepEqual(t, "size", file.Size.Int(), int64(len(dirEntry)))
+	}
 }
 
 // TestResolveInputsReadsADirectoryListingDeclaredOnTheStepInput covers the step's own `in` entry,

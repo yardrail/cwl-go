@@ -52,6 +52,18 @@ type Config struct {
 	JSTimeSource        func() time.Time
 	MaxParallel         int  // Max concurrent handlers; 0 = unbounded.
 	LenientRequirements bool // Bypass unknown-requirement gate.
+	// NoComputeChecksum stops the runner reading a step's output files to hash them: File.checksum is
+	// left unset (it is optional in CWL) and File.size comes from the file's metadata, one Stat or the
+	// listing that found it. This covers globbed outputs, secondaryFiles, loadListing listings (on step
+	// inputs and on the run's own Directory outputs) and cwl.output.json. Files are still read for
+	// loadContents, but only as far as File.contents allows (64 KiB). The default hashes every output
+	// file, which on a remote [OutputResolver] means downloading it. Subworkflows inherit it.
+	//
+	// What it leaves as it was: a File literal built in an expression keeps the checksum of its
+	// in-memory contents; a cwl.output.json entry's own checksum and size are kept as written, where
+	// the default re-measures a size; and a job order, which is read from the host before the run and
+	// not under this Config, has its Files hashed when it is loaded. See [WithNoComputeChecksum].
+	NoComputeChecksum bool
 	// ExecuteFunc replaces the default goroutine-based execution loop. When
 	// nil, the runner uses goroutines and Go channels. The function must
 	// call loop.Pending() to get ready work, run each invocation, and feed
@@ -107,6 +119,7 @@ func NewRunner(ctx context.Context, process cwlcore.Process, registry *Registry,
 		EvalTimeout:         0,
 		MaxParallel:         0,
 		LenientRequirements: false,
+		NoComputeChecksum:   false,
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,
@@ -200,6 +213,15 @@ func (c *Config) selectResources(request ResourceRequest) (Resources, error) {
 	}
 
 	return c.SelectResources(request, c.Resources)
+}
+
+// checksums says whether reading the runner's output files hashes them; see [Config.NoComputeChecksum].
+func (c *Config) checksums() outChecksums {
+	if c.NoComputeChecksum {
+		return outSkipChecksums
+	}
+
+	return outComputeChecksums
 }
 
 // evalOptions renders the configuration's expression settings as evaluator options.

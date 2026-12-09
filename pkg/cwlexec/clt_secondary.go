@@ -202,7 +202,7 @@ func (c *outputCollector) secondaryValue(
 		return outNewDirectory(local), nil
 	}
 
-	return outMeasureFileFS(local, c.outfs, c.outdir)
+	return outMeasureFileFS(local, c.outfs, c.outdir, c.checksums, info)
 }
 
 // secondaryCandidates expands one pattern into candidate filenames or objects.

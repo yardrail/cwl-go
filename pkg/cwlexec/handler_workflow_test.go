@@ -671,6 +671,20 @@ func TestChildConfigDerivesTheNestedRunsDirectories(t *testing.T) {
 	}
 }
 
+func TestChildConfigCarriesNoComputeChecksum(t *testing.T) {
+	t.Parallel()
+
+	fromParent := subworkflowEnv{cfg: &Config{NoComputeChecksum: true}}.childConfig(&StepCall{})
+	if !fromParent.NoComputeChecksum {
+		t.Error("a parent's NoComputeChecksum did not reach the nested run")
+	}
+
+	fromCall := subworkflowEnv{}.childConfig(&StepCall{NoComputeChecksum: true})
+	if !fromCall.NoComputeChecksum {
+		t.Error("a call's NoComputeChecksum did not reach the nested run")
+	}
+}
+
 func TestSubworkflowEnvDescendKeepsTheChainImmutable(t *testing.T) {
 	t.Parallel()
 

@@ -253,7 +253,7 @@ func joReadListing(
 		return nil, nil
 	}
 
-	dir, err := outCollectDirectory(local, mode, NewLocalDirFS(local), local)
+	dir, err := outCollectDirectory(local, mode, NewLocalDirFS(local), local, outComputeChecksums)
 	if err != nil {
 		return nil, salad.Errorf(m.Loc(), "%s: reading the directory listing: %v", v.path, err)
 	}

@@ -152,13 +152,15 @@ func (c *outputCollector) retypeFile(object map[string]any) (*cwlcore.File, erro
 	}
 
 	file.SecondaryFiles = secondary
-	outRemeasure(file, c.outfs, c.outdir)
+	outRemeasure(file, c.outfs, c.outdir, c.checksums)
 
 	return file, nil
 }
 
-// outRemeasure fills in missing size/checksum from the output FS or literal contents.
-func outRemeasure(file *cwlcore.File, fsys fs.FS, outdir string) {
+// outRemeasure fills in missing size/checksum from the output FS or literal contents. When sums skips
+// checksums, a stored file that already has its size is left alone, and one without is sized from its
+// metadata; a literal is measured from its contents either way.
+func outRemeasure(file *cwlcore.File, fsys fs.FS, outdir string, sums outChecksums) {
 	if file.Checksum != "" && file.Size.IsSet() {
 		return
 	}
@@ -169,18 +171,25 @@ func outRemeasure(file *cwlcore.File, fsys fs.FS, outdir string) {
 		return
 	}
 
+	hashing := sums == outComputeChecksums
+	if file.Size.IsSet() && !hashing {
+		return
+	}
+
 	rel, relErr := filepath.Rel(outdir, file.Path())
 	if relErr != nil || !filepath.IsLocal(rel) {
 		return
 	}
 
-	stats, err := outDigestFS(fsys, filepath.ToSlash(rel))
+	stats, err := outMeasureFS(fsys, filepath.ToSlash(rel), outNeed{checksum: hashing, contents: false}, nil)
 	if err != nil {
 		return
 	}
 
 	file.Size = cwlcore.NewOptInt(stats.size)
-	file.Checksum = stats.checksum
+	if stats.checksum != "" {
+		file.Checksum = stats.checksum
+	}
 }
 
 // retypeDirectory builds a typed Directory from an expression-produced map.

@@ -22,6 +22,13 @@ comparison. Every log line, warning and error goes to stderr.
 Flags:
   -outdir DIR  write the run's output files under DIR, which is created if it
                does not exist. The default is the process working directory
+  -no-compute-checksum
+               do not read output files to compute their checksum; output
+               File objects carry size but no checksum, as with cwltool's
+               flag of the same name. File literals built in expressions
+               keep theirs, a cwl.output.json keeps the checksum and size
+               it states, and the job order's input Files are still hashed
+               when it is loaded
   -quiet, -q   suppress progress and advisory messages on stderr; failures are
                still reported, because a silent failure is not a result
   -verbose,-v  print every line of an error report; without it only the head of

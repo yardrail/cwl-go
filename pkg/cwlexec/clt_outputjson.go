@@ -25,9 +25,9 @@ var ErrOutputJSON = errors.New("cwl.output.json is not a usable output object")
 func LoadOutputJSON(
 	tool *cwlcore.CommandLineTool, outdir string, outfs WriteFS, inputs map[string]any, opts ...OutputJSONOption,
 ) (map[string]any, error) {
-	settings := outputJSONSettings{revmap: nil}
+	settings := outputJSONSettings{revmap: nil, checksums: outComputeChecksums}
 	for _, opt := range opts {
-		opt(&settings)
+		opt.applyOutputJSON(&settings)
 	}
 
 	if outfs == nil {
@@ -48,15 +48,29 @@ func LoadOutputJSON(
 		revmapObject(object, settings.revmap)
 	}
 
-	return bindOutputJSON(newOutputCollector(tool, outdir, outfs, inputs), object)
+	return bindOutputJSON(
+		newOutputCollector(tool, outdir, outfs, inputs, withChecksums(settings.checksums)), object,
+	)
 }
 
-// OutputJSONOption adjusts [LoadOutputJSON] behavior.
-type OutputJSONOption func(*outputJSONSettings)
+// OutputJSONOption adjusts [LoadOutputJSON] behavior. [WithHostPaths] and [WithNoComputeChecksum]
+// make one.
+type OutputJSONOption interface {
+	applyOutputJSON(settings *outputJSONSettings)
+}
 
 // outputJSONSettings is what the options set.
 type outputJSONSettings struct {
-	revmap func(string) string
+	revmap    func(string) string
+	checksums outChecksums
+}
+
+// hostPaths is the [OutputJSONOption] [WithHostPaths] returns.
+type hostPaths func(string) string
+
+// applyOutputJSON sets the reverse path mapping.
+func (revmap hostPaths) applyOutputJSON(settings *outputJSONSettings) {
+	settings.revmap = revmap
 }
 
 // WithHostPaths reads the file as one written in a namespace other than this host's, mapping every
@@ -69,7 +83,7 @@ type outputJSONSettings struct {
 // other a file:// URI in `location`. This is cwltool's revmap_file, which it applies for the same
 // reason and at the same point.
 func WithHostPaths(revmap func(string) string) OutputJSONOption {
-	return func(settings *outputJSONSettings) { settings.revmap = revmap }
+	return hostPaths(revmap)
 }
 
 // revmapPaths rewrites every `path` and `location` in a decoded output object, leaving the rest of
@@ -257,7 +271,7 @@ func bindOutputJSON(collector *outputCollector, object map[string]any) (map[stri
 			return nil, fmt.Errorf("%w: output %q: %w", ErrOutputJSON, name, err)
 		}
 
-		outFillListings(value, collector.outfs, collector.outdir)
+		outFillListings(value, collector.outfs, collector.outdir, collector.checksums)
 
 		outputs[name] = value
 	}

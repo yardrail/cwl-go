@@ -86,6 +86,7 @@ func stepItems(steps []cwlcore.WorkflowStep) []any {
 		o.SetSlice("scatter", stringItems(step.Scatter))
 		o.SetString("scatterMethod", string(step.ScatterMethod))
 		o.SetString("when", string(step.When))
+		addLoop(o, step.Loop)
 		o.SetSlice("requirements", requirementItems(step.Requirements))
 		o.SetSlice("hints", hintItems(step.Hints))
 
@@ -93,6 +94,36 @@ func stepItems(steps []cwlcore.WorkflowStep) []any {
 	}
 
 	return out
+}
+
+// addLoop dumps a step's cwltool:Loop rule, when it has one.
+func addLoop(o *cwlcli.Object, loop *cwlcore.StepLoop) {
+	if loop == nil {
+		return
+	}
+
+	l := cwlcli.NewObject()
+	l.SetString("loopWhen", string(loop.When))
+	l.SetString("outputMethod", string(loop.OutputMethod))
+
+	entries := make([]any, 0, len(loop.Inputs))
+
+	for i := range loop.Inputs {
+		entry := &loop.Inputs[i]
+
+		e := cwlcli.NewObject()
+		e.SetString("id", entry.ID)
+		e.SetSlice("loopSource", stringItems(entry.Source))
+		e.SetString("linkMerge", string(entry.LinkMerge))
+		e.SetString("pickValue", string(entry.PickValue))
+		e.SetString("valueFrom", string(entry.ValueFrom))
+		addDefault(e, entry.Default)
+
+		entries = append(entries, e)
+	}
+
+	l.Set("loop", entries)
+	o.Set("loop", l)
 }
 
 // runObject dumps a step's run target (ref or embedded process).

@@ -18,8 +18,9 @@ const (
 // workflowStep decodes one step of a Workflow.
 func (d *decoder) workflowStep(node salad.Node) WorkflowStep {
 	m := d.mapping(node, "a workflow step")
+	requirements, loop, at := d.stepRequirements(m)
 
-	return WorkflowStep{
+	step := WorkflowStep{
 		Run:           d.stepRun(m),
 		ID:            d.text(m, keyID),
 		Label:         d.text(m, keyLabel),
@@ -28,10 +29,17 @@ func (d *decoder) workflowStep(node salad.Node) WorkflowStep {
 		Doc:           d.textList(m, keyDoc),
 		In:            decodeEach(d.listItems(m, keyIn, keyID, keySource), d.workflowStepInput),
 		Out:           decodeEach(d.listItems(m, keyOut, "", ""), d.workflowStepOutput),
-		Requirements:  d.requirements(m, keyRequirements),
+		Requirements:  requirements,
 		Hints:         d.hints(m, keyHints),
 		Scatter:       d.textList(m, keyScatter),
+		Loop:          loop,
 	}
+
+	if loop != nil {
+		d.checkLiftedLoop(&step, at)
+	}
+
+	return step
 }
 
 // stepRun decodes a step's run field (string reference or inline process).

@@ -20,6 +20,11 @@ var schemaV11FS embed.FS
 //go:embed schema-v1.0
 var schemaV10FS embed.FS
 
+// schemaExtFS holds the vendored extension schemas the engine implements, enabled per load.
+//
+//go:embed schema-ext
+var schemaExtFS embed.FS
+
 // schemaVersionRaw is the raw content of schema/VERSION.
 //
 //go:embed schema/VERSION

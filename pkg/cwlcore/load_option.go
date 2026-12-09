@@ -7,6 +7,7 @@ type loadConfig struct {
 	validateOpts []salad.ValidateOption
 	extensions   []*salad.LoadedSchema
 	premerged    *salad.LoadedSchema
+	loop         bool
 }
 
 // LoadOption configures a Load call.
@@ -47,8 +48,19 @@ func WithPremergedSchema(merged *salad.LoadedSchema) LoadOption {
 	}
 }
 
+// WithLoopExtension accepts the cwltool:Loop extension requirement on documents declaring CWL v1.2.
+// Documents declaring an earlier version are validated without it, so a loop in one is still an error.
+// A loop is lifted off its step into [WorkflowStep.Loop] and checked with [CheckStepLoop].
+// It has no effect together with [WithPremergedSchema]; merge [LoopExtensionSchema] into that schema
+// instead.
+func WithLoopExtension() LoadOption {
+	return func(c *loadConfig) {
+		c.loop = true
+	}
+}
+
 func buildLoadConfig(opts []LoadOption) *loadConfig {
-	cfg := &loadConfig{validateOpts: nil, extensions: nil, premerged: nil}
+	cfg := &loadConfig{validateOpts: nil, extensions: nil, premerged: nil, loop: false}
 	for _, o := range opts {
 		o(cfg)
 	}

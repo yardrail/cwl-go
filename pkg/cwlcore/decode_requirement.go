@@ -74,6 +74,8 @@ func (d *decoder) requirement(node salad.Node) ProcessRequirement {
 		return decode(d, m)
 	}
 
+	d.misplacedLoop(m, class, "a process's requirements")
+
 	return &RawRequirement{requirementBase: requirementBase{}, Node: node, ClassIRI: class}
 }
 
@@ -93,6 +95,8 @@ func (d *decoder) hint(node salad.Node) Hint {
 	if decode, found := requirementDecoders[shortName(class)]; found {
 		return decode(d, m)
 	}
+
+	d.misplacedLoop(m, class, "hints")
 
 	return &RawHint{Node: node, ClassIRI: class}
 }

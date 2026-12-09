@@ -76,6 +76,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 // config is the parsed command line.
 type config struct {
 	documents []string // paths or URLs to validate
+	enableExt bool     // accept the extensions this implementation supports (cwltool:Loop)
 	quiet     bool
 	strict    bool
 	verbose   bool
@@ -83,19 +84,26 @@ type config struct {
 	help      bool
 }
 
-// loadOptions maps the strict flag to loader options.
+// loadOptions maps the strict and enable-ext flags to loader options.
 func (c *config) loadOptions() []cwlcore.LoadOption {
-	if !c.strict {
-		return nil
+	var opts []cwlcore.LoadOption
+
+	if c.strict {
+		opts = append(opts, cwlcore.Strict(true))
 	}
 
-	return []cwlcore.LoadOption{cwlcore.Strict(true)}
+	if c.enableExt {
+		opts = append(opts, cwlcore.WithLoopExtension())
+	}
+
+	return opts
 }
 
 // parseFlags reads args into a config.
 func parseFlags(args []string, stderr io.Writer) (*config, error) {
 	cfg := &config{
 		documents: make([]string, 0, len(args)),
+		enableExt: false,
 		quiet:     false,
 		strict:    false,
 		verbose:   false,
@@ -107,6 +115,7 @@ func parseFlags(args []string, stderr io.Writer) (*config, error) {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usageText()) }
 
+	fs.BoolVar(&cfg.enableExt, "enable-ext", false, "accept the cwltool:Loop extension on CWL v1.2 documents")
 	fs.BoolVar(&cfg.quiet, "quiet", false, "print nothing; report the result through the exit status alone")
 	fs.BoolVar(&cfg.quiet, "q", false, "alias for -quiet")
 	fs.BoolVar(&cfg.strict, "strict", false, "treat advisory diagnostics as errors")

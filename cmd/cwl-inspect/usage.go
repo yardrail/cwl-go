@@ -17,6 +17,8 @@ Flags:
   -stage parsed|resolved|typed|graph|scope   which representation to dump
                                              (default typed)
   -format json|text                          output encoding (default json)
+  -enable-ext                                accept the cwltool:Loop extension
+                                             on CWL v1.2 documents
   -version                                   print version information and exit
 
 Stages, in the order a document passes through them:

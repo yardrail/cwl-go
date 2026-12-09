@@ -67,6 +67,7 @@ func fieldNode(m *salad.MapNode, key string) salad.Node {
 // decoder accumulates errors while decoding a salad tree into typed values. Not concurrent-safe.
 type decoder struct {
 	errs   []*salad.Error
+	causes []error // Sentinels the recorded errors stand for, so callers can test them with errors.Is.
 	loaded *salad.LoadedSchema
 }
 
@@ -78,7 +79,7 @@ func withLoadedSchema(ls *salad.LoadedSchema) decoderOption {
 
 // newDecoder starts one decode run.
 func newDecoder(opts ...decoderOption) *decoder {
-	d := &decoder{errs: make([]*salad.Error, 0), loaded: nil}
+	d := &decoder{errs: make([]*salad.Error, 0), causes: nil, loaded: nil}
 	for _, o := range opts {
 		o(d)
 	}
@@ -91,8 +92,28 @@ func (d *decoder) failf(loc salad.SourceLine, format string, a ...any) {
 	d.errs = append(d.errs, salad.Errorf(loc, format, a...))
 }
 
+// failCause records a decoding error at loc that stands for a sentinel cause.
+func (d *decoder) failCause(loc salad.SourceLine, cause error) {
+	d.failf(loc, "%s", cause)
+	d.causes = append(d.causes, cause)
+}
+
 // err returns the accumulated errors as one value, or nil.
 func (d *decoder) err() error {
+	tree := d.errTree()
+	if tree == nil {
+		return nil
+	}
+
+	if len(d.causes) == 0 {
+		return tree
+	}
+
+	return &causedError{tree: tree, causes: d.causes}
+}
+
+// errTree returns the accumulated errors as one tree, or nil.
+func (d *decoder) errTree() *salad.Error {
 	switch len(d.errs) {
 	case 0:
 		return nil
@@ -108,6 +129,22 @@ func (d *decoder) err() error {
 			"the document could not be decoded",
 			d.errs...)
 	}
+}
+
+// causedError is a decoding error tree that also answers [errors.Is] for the sentinels it stands for.
+type causedError struct {
+	tree   *salad.Error
+	causes []error
+}
+
+// Error renders the tree, as a bare [salad.Error] would.
+func (e *causedError) Error() string {
+	return e.tree.Error()
+}
+
+// Unwrap exposes the tree, for [errors.As], and the causes, for [errors.Is].
+func (e *causedError) Unwrap() []error {
+	return append([]error{e.tree}, e.causes...)
 }
 
 // errOr returns accumulated errors, or a fallback error at loc if none were recorded.

@@ -21,6 +21,9 @@ const (
 
 	schemaV10MountURL = "file:///cwl-go/cwl-v1.0/"
 	schemaV10RootRef  = "schema-v1.0/CommonWorkflowLanguage.yml"
+
+	schemaExtMountURL = "file:///cwl-go/extensions/"
+	loopSchemaRef     = "schema-ext/cwltool-loop.yml"
 )
 
 // schemaSet describes one vendored schema tree.
@@ -47,6 +50,8 @@ var (
 	cwlSchemaV12 = sync.OnceValues(func() (*salad.LoadedSchema, error) { return loadEmbeddedSchema(schemaSetV12) })
 	cwlSchemaV11 = sync.OnceValues(func() (*salad.LoadedSchema, error) { return loadEmbeddedSchema(schemaSetV11) })
 	cwlSchemaV10 = sync.OnceValues(func() (*salad.LoadedSchema, error) { return loadEmbeddedSchema(schemaSetV10) })
+	loopSchema   = sync.OnceValues(loadLoopSchema)
+	cwlLoopV12   = sync.OnceValues(mergeLoopV12)
 )
 
 // schemaFor returns the schema for the given CWL version.
@@ -72,7 +77,7 @@ func resolveSchema(version string, cfg *loadConfig) (*salad.LoadedSchema, error)
 		return cfg.premerged, nil
 	}
 
-	loaded, err := schemaFor(version)
+	loaded, err := baseSchemaFor(version, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +90,42 @@ func resolveSchema(version string, cfg *loadConfig) (*salad.LoadedSchema, error)
 	}
 
 	return loaded, nil
+}
+
+// baseSchemaFor returns the schema for version, with the cwltool:Loop extension merged in when the
+// load asked for it and the document declares CWL v1.2.
+func baseSchemaFor(version string, cfg *loadConfig) (*salad.LoadedSchema, error) {
+	if cfg.loop && (version == "" || version == CWLVersionV12) {
+		return cwlLoopV12()
+	}
+
+	return schemaFor(version)
+}
+
+// LoopExtensionSchema returns the cwltool:Loop extension schema, unflattened, for hosts that build
+// their own schema with [MergeExtensionSchemas] and load with [WithPremergedSchema]. Callers of
+// [Load] and [LoadFile] use [WithLoopExtension] instead.
+func LoopExtensionSchema() (*salad.LoadedSchema, error) {
+	return loopSchema()
+}
+
+// loadLoopSchema loads the vendored cwltool:Loop extension schema.
+func loadLoopSchema() (*salad.LoadedSchema, error) {
+	return salad.LoadExtensionSchema(
+		schemaExtMountURL+loopSchemaRef,
+		salad.WithFetcher(salad.NewFSFetcher(schemaExtFS, schemaExtMountURL)),
+		salad.WithBaseURL(schemaExtMountURL),
+	)
+}
+
+// mergeLoopV12 merges the cwltool:Loop extension onto the CWL v1.2 schema.
+func mergeLoopV12() (*salad.LoadedSchema, error) {
+	loop, err := loopSchema()
+	if err != nil {
+		return nil, err
+	}
+
+	return MergeExtensionSchemas([]*salad.LoadedSchema{loop})
 }
 
 // MergeExtensionSchemas merges a set of extension schemas onto the CWL v1.2

@@ -496,7 +496,7 @@ func outListDirectory(
 
 	for _, entry := range entries {
 		value, err := outListingEntry(
-			filepath.Join(local, entry.Name()), entry, depth, walked, fsys, outdir, sums,
+			cwlcore.PathJoin(local, entry.Name()), entry, depth, walked, fsys, outdir, sums,
 		)
 		if err != nil {
 			return nil, err

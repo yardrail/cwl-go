@@ -49,7 +49,7 @@ func execute(ctx context.Context, cfg *config, stdout, stderr io.Writer) error {
 
 // produce loads and runs a CWL document, returning the output object.
 func produce(ctx context.Context, cfg *config, stderr io.Writer) (map[string]any, error) {
-	process, err := cwlcore.LoadFile(ctx, cfg.process, cwlcore.Strict(true))
+	process, err := cwlcore.LoadFile(ctx, cfg.process, cfg.loadOptions()...)
 	if err != nil {
 		return nil, unsupportedVersion(cfg.process, err)
 	}
@@ -159,8 +159,18 @@ func (c *config) execConfig(stderr io.Writer) (*cwlexec.Config, error) {
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,
-		MaxLoopIterations:   0,
+		MaxLoopIterations:   c.maxLoop,
 	}, nil
+}
+
+// loadOptions renders the command line as the loader settings for the process.
+func (c *config) loadOptions() []cwlcore.LoadOption {
+	opts := []cwlcore.LoadOption{cwlcore.Strict(true)}
+	if c.enableExt {
+		opts = append(opts, cwlcore.WithLoopExtension())
+	}
+
+	return opts
 }
 
 // containerPolicy maps the container opt-out flags to [cwlexec.ContainerPolicy].

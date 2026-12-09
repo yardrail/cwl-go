@@ -67,8 +67,14 @@ type produced struct {
 	err     error
 }
 
+// runOptions are the loader settings a suite runs its documents with.
+type runOptions struct {
+	// enableExt accepts the extensions the engine implements (cwltool:Loop).
+	enableExt bool
+}
+
 // runSuite runs every entry and returns one result each, in manifest order.
-func runSuite(ctx context.Context, root string, entries []conf.Entry) []result {
+func runSuite(ctx context.Context, root string, entries []conf.Entry, opts runOptions) []result {
 	results := make([]result, len(entries))
 	work := make(chan int)
 
@@ -77,7 +83,7 @@ func runSuite(ctx context.Context, root string, entries []conf.Entry) []result {
 	for range min(defaultJobs, max(len(entries), 1)) {
 		wg.Go(func() {
 			for i := range work {
-				results[i] = runEntry(ctx, root, &entries[i])
+				results[i] = runEntry(ctx, root, &entries[i], opts)
 			}
 		})
 	}
@@ -111,17 +117,18 @@ func partition(results []result) map[outcome][]string {
 }
 
 // runEntry runs one entry and judges it.
-func runEntry(ctx context.Context, root string, entry *conf.Entry) result {
+func runEntry(ctx context.Context, root string, entry *conf.Entry, opts runOptions) result {
 	outDir, err := os.MkdirTemp("", outDirPrefix)
 	if err != nil {
 		return result{id: entry.ID, outcome: outcomeFail, reason: "allocating an output directory: " + err.Error()}
 	}
 
 	run := &invocation{
-		process: filepath.Join(root, filepath.FromSlash(entry.Tool)),
-		job:     jobPath(root, entry.Job),
-		outDir:  outDir,
-		baseDir: root,
+		process:   filepath.Join(root, filepath.FromSlash(entry.Tool)),
+		job:       jobPath(root, entry.Job),
+		outDir:    outDir,
+		baseDir:   root,
+		enableExt: opts.enableExt,
 	}
 
 	bounded, cancel := context.WithTimeout(ctx, testTimeout)

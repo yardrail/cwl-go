@@ -27,11 +27,23 @@ type invocation struct {
 	job     string // job order path, or empty
 	outDir  string // per-test output directory
 	baseDir string // base for relative references
+	// enableExt accepts the extensions the engine implements (cwltool:Loop).
+	enableExt bool
+}
+
+// loadOptions are the loader settings for the run's document.
+func (run *invocation) loadOptions() []cwlcore.LoadOption {
+	opts := []cwlcore.LoadOption{cwlcore.Strict(true)}
+	if run.enableExt {
+		opts = append(opts, cwlcore.WithLoopExtension())
+	}
+
+	return opts
 }
 
 // produce loads and runs one conformance entry, returning the output object.
 func produce(ctx context.Context, run *invocation) (map[string]any, error) {
-	process, err := cwlcore.LoadFile(ctx, run.process, cwlcore.Strict(true))
+	process, err := cwlcore.LoadFile(ctx, run.process, run.loadOptions()...)
 	if err != nil {
 		return nil, unsupportedVersion(run.process, err)
 	}

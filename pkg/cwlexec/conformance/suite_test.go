@@ -106,7 +106,7 @@ func loadAndRun(ctx context.Context) ([]conf.Entry, []result, error) {
 		return nil, nil, fmt.Errorf("%w: %s holds no test entries", errNoCorpus, root)
 	}
 
-	return entries, runSuite(ctx, root, entries), nil
+	return entries, runSuite(ctx, root, entries, runOptions{enableExt: false}), nil
 }
 
 // TestInProcessSuite runs the whole conformance suite through the engine, in process, and

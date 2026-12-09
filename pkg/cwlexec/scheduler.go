@@ -70,6 +70,9 @@ type Config struct {
 	// results back via loop.Complete(). It returns when there is no more
 	// work (loop.Pending() returns nil and loop.InFlight() == 0) or on error.
 	ExecuteFunc func(loop *DispatchLoop) error
+	// MaxLoopIterations caps how many iterations one loop step may run before it fails with [ErrLoopLimit].
+	// Zero means [DefaultMaxLoopIterations]; negative means no cap. Subworkflows inherit it.
+	MaxLoopIterations int
 }
 
 // ResumedStep supplies the outcome of a previously suspended invocation.
@@ -78,6 +81,8 @@ type ResumedStep struct {
 	StepID       string
 	Status       Status
 	ScatterIndex []int // Empty for unscattered steps.
+	// Iteration must equal the suspended invocation's [Suspension.Iteration]: 0 unless the step is a loop.
+	Iteration int
 }
 
 // RunResult is the terminal or suspended outcome of a run.
@@ -123,6 +128,7 @@ func NewRunner(ctx context.Context, process cwlcore.Process, registry *Registry,
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,
+		MaxLoopIterations:   0,
 	}
 	if cfg != nil {
 		settings = *cfg
@@ -252,6 +258,9 @@ func (c *Config) checkOptions() []cwlcore.CheckOption {
 	return []cwlcore.CheckOption{cwlcore.WithLenient()}
 }
 
+// iterationDirPrefix marks the loop iteration in an invocation's directory name.
+const iterationDirPrefix = "iteration"
+
 // stepDirs is the pair of directories allocated to one invocation.
 type stepDirs struct {
 	OutDir string
@@ -259,19 +268,24 @@ type stepDirs struct {
 }
 
 // dirsFor returns deterministic output and scratch directory paths for an invocation.
-func (c *Config) dirsFor(step string, index []int) stepDirs {
-	name := invocationName(step, index)
+func (c *Config) dirsFor(step string, index []int, iteration int) stepDirs {
+	name := invocationName(step, index, iteration)
 
 	return stepDirs{OutDir: joinBase(c.OutDir, name), TmpDir: joinBase(c.TmpDirPrefix, name)}
 }
 
-// invocationName renders a directory name from step ID and scatter coordinates.
-func invocationName(step string, index []int) string {
+// invocationName renders a directory name from step ID, scatter coordinates and loop iteration, so no two
+// invocations of one run share a directory.
+func invocationName(step string, index []int, iteration int) string {
 	parts := make([]string, 0, len(index)+1)
 	parts = append(parts, step)
 
 	for _, coordinate := range index {
 		parts = append(parts, strconv.Itoa(coordinate))
+	}
+
+	if iteration > 0 {
+		parts = append(parts, iterationDirPrefix+strconv.Itoa(iteration))
 	}
 
 	return strings.Join(parts, "_")

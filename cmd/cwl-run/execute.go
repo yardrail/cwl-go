@@ -159,6 +159,7 @@ func (c *config) execConfig(stderr io.Writer) (*cwlexec.Config, error) {
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,
+		MaxLoopIterations:   0,
 	}, nil
 }
 

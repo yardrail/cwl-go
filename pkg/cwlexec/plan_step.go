@@ -16,9 +16,9 @@ func planStep(
 		return nil, fmt.Errorf("%w: step %q runs %q", ErrUnresolvedRun, ShortName(step.ID), step.Run.Ref)
 	}
 
-	if step.Loop != nil {
-		return nil, fmt.Errorf("%w: step %q uses the cwltool:Loop extension, which this engine cannot execute yet",
-			ErrUnsupportedFeature, ShortName(step.ID))
+	err := cwlcore.CheckStepLoop(step)
+	if err != nil {
+		return nil, err
 	}
 
 	run := step.Run.Process
@@ -27,7 +27,7 @@ func planStep(
 	stepScope := cwlcore.NewScope(sc).Push(step.Requirements, step.Hints)
 	scope := stepScope.PushProcess(run)
 
-	err := scope.CheckKnown(cfg.AllowRequirements, cfg.checkOptions()...)
+	err = scope.CheckKnown(cfg.AllowRequirements, cfg.checkOptions()...)
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +42,7 @@ func planStep(
 		defaults:   nil,
 		declaredIn: nil,
 		pending:    nil,
+		loop:       nil,
 		id:         ShortName(step.ID),
 		class:      Class(run.Class()),
 		when:       string(step.When),
@@ -57,7 +58,16 @@ func planStep(
 	planned.defaults = declaredDefaults(decls)
 	planned.pending = newPendingValues(ctx, sc, planned, decls, cfg.OutputResolver, cfg.checksums())
 
-	return planned, checkStepFeatures(planned, stepScope)
+	if step.Loop != nil {
+		planned.loop = planLoop(ctx, planned, step.Loop)
+	}
+
+	err = checkStepFeatures(planned, stepScope)
+	if err == nil {
+		err = checkLoopFeatures(planned, stepScope)
+	}
+
+	return planned, err
 }
 
 // checkStepFeatures rejects steps using features without the required requirement in scope.

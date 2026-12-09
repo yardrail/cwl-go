@@ -57,6 +57,7 @@ type plannedStep struct {
 	defaults   map[string]any
 	declaredIn map[string]bool
 	pending    *pendingValues
+	loop       *plannedLoop // nil unless the step iterates under cwltool:Loop
 	id         string
 	class      Class
 	when       string
@@ -140,6 +141,7 @@ func bareProcessPlan(ctx context.Context, process cwlcore.Process, cfg *Config) 
 		defaults:   declaredDefaults(ins),
 		declaredIn: declaredInputs(ins),
 		pending:    newProcessValues(ctx, process, scope, ins, cfg.OutputResolver, cfg.checksums()),
+		loop:       nil,
 		id:         processStepID(process),
 		class:      Class(process.Class()),
 		when:       "",

@@ -66,19 +66,19 @@ func Stages() string {
 	return strings.Join(names, "|")
 }
 
-// Inspect builds the stage's view of the document at ref.
-func (s *Stage) Inspect(ref string) (any, error) {
+// Inspect builds the stage's view of the document at ref, loading it with opts.
+func (s *Stage) Inspect(ref string, opts ...cwlcore.LoadOption) (any, error) {
 	switch Stage(s.String()) {
 	case StageParsed:
 		return inspectParsed(ref)
 	case StageResolved:
-		return inspectResolved(ref)
+		return inspectResolved(ref, opts)
 	case StageGraph:
-		return inspectGraph(ref)
+		return inspectGraph(ref, opts)
 	case StageScope:
-		return inspectProcess(ref, scopeObject)
+		return inspectProcess(ref, opts, scopeObject)
 	default:
-		return inspectProcess(ref, processObject)
+		return inspectProcess(ref, opts, processObject)
 	}
 }
 
@@ -98,8 +98,8 @@ func inspectParsed(ref string) (any, error) {
 }
 
 // inspectResolved dumps the resolved, validated document without decoding it.
-func inspectResolved(ref string) (any, error) {
-	doc, err := cwlcore.LoadFileDocument(context.Background(), ref)
+func inspectResolved(ref string, opts []cwlcore.LoadOption) (any, error) {
+	doc, err := cwlcore.LoadFileDocument(context.Background(), ref, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -108,8 +108,8 @@ func inspectResolved(ref string) (any, error) {
 }
 
 // inspectGraph dumps every top-level process in the document.
-func inspectGraph(ref string) (any, error) {
-	doc, err := cwlcore.LoadFileDocument(context.Background(), ref)
+func inspectGraph(ref string, opts []cwlcore.LoadOption) (any, error) {
+	doc, err := cwlcore.LoadFileDocument(context.Background(), ref, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -123,8 +123,10 @@ func inspectGraph(ref string) (any, error) {
 }
 
 // inspectProcess loads the entry-point process and dumps it through project.
-func inspectProcess(ref string, project func(cwlcore.Process) *cwlcli.Object) (any, error) {
-	process, err := cwlcore.LoadFile(context.Background(), ref)
+func inspectProcess(
+	ref string, opts []cwlcore.LoadOption, project func(cwlcore.Process) *cwlcli.Object,
+) (any, error) {
+	process, err := cwlcore.LoadFile(context.Background(), ref, opts...)
 	if err != nil {
 		return nil, err
 	}

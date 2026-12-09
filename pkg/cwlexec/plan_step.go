@@ -16,6 +16,11 @@ func planStep(
 		return nil, fmt.Errorf("%w: step %q runs %q", ErrUnresolvedRun, ShortName(step.ID), step.Run.Ref)
 	}
 
+	if step.Loop != nil {
+		return nil, fmt.Errorf("%w: step %q uses the cwltool:Loop extension, which this engine cannot execute yet",
+			ErrUnsupportedFeature, ShortName(step.ID))
+	}
+
 	run := step.Run.Process
 
 	// stepScope: step-level (for feature checks). scope: process-level (for execution).

@@ -15,6 +15,9 @@ selecting one process of a $graph. Every document named is validated, so one
 run reports every failure rather than costing a cycle per error.
 
 Flags:
+  -enable-ext accept the cwltool:Loop extension requirement on a workflow
+              step, in documents declaring CWL v1.2. Without it a loop is
+              reported as a requirement the schema does not describe
   -quiet, -q  print nothing; report the result through the exit status alone
   -strict     treat as errors the conditions the specification lets an
               implementation tolerate: a field the schema does not declare, and

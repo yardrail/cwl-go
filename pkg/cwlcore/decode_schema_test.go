@@ -370,11 +370,13 @@ func fixtureSource(t *testing.T, name string) []byte {
 	return src
 }
 
-// loadExtensionSchema loads an extension schema fixture through the salad
+// loadExtensionSchema loads the extension schema fixture through the salad
 // layer, stopping before flatten since the extension's types extend CWL types
 // that only exist in the base schema.
-func loadExtensionSchema(t *testing.T, name string) *salad.LoadedSchema {
+func loadExtensionSchema(t *testing.T) *salad.LoadedSchema {
 	t.Helper()
+
+	const name = "extension_schema.yml"
 
 	path := fixturePath(name)
 
@@ -400,7 +402,7 @@ func loadExtensionSchema(t *testing.T, name string) *salad.LoadedSchema {
 func TestLoadExtensionProcess(t *testing.T) {
 	t.Parallel()
 
-	extSchema := loadExtensionSchema(t, "extension_schema.yml")
+	extSchema := loadExtensionSchema(t)
 	src := fixtureSource(t, "extension_process.cwl")
 
 	process, err := Load(t.Context(), src, fixturePath("extension_process.cwl"),
@@ -453,7 +455,7 @@ func TestLoadRejectsExtensionWithoutSchema(t *testing.T) {
 func TestLoadExtensionWorkflow(t *testing.T) {
 	t.Parallel()
 
-	extSchema := loadExtensionSchema(t, "extension_schema.yml")
+	extSchema := loadExtensionSchema(t)
 
 	process, err := LoadFile(t.Context(), fixturePath("extension_workflow.cwl"),
 		WithExtensionSchema(extSchema), Strict(true))
@@ -479,7 +481,7 @@ func TestLoadExtensionWorkflow(t *testing.T) {
 func TestLoadExtensionWorkflowClass(t *testing.T) {
 	t.Parallel()
 
-	extSchema := loadExtensionSchema(t, "extension_schema.yml")
+	extSchema := loadExtensionSchema(t)
 	src := fixtureSource(t, "extension_workflow_class.cwl")
 
 	process, err := Load(t.Context(), src, fixturePath("extension_workflow_class.cwl"),

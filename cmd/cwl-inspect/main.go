@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/yardrail/cwl-go/cmd/internal/cwlcli"
+	"github.com/yardrail/cwl-go/pkg/cwlcore"
 )
 
 // toolName is how the tool names itself in its usage and version output.
@@ -65,7 +66,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%w: no document to inspect", errUsage)
 	}
 
-	value, err := cfg.stage.Inspect(cfg.document)
+	value, err := cfg.stage.Inspect(cfg.document, cfg.loadOptions()...)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %s\n", cfg.document, cwlcli.Explain(err))
 
@@ -83,15 +84,28 @@ type config struct {
 	stage Stage
 	// format selects the output encoding.
 	format cwlcli.Format
+	// enableExt accepts the extensions this implementation supports (cwltool:Loop).
+	enableExt bool
 	// version asks for the version banner instead of a dump.
 	version bool
 	// help records that the flag set already printed the usage message.
 	help bool
 }
 
+// loadOptions maps the enable-ext flag to loader options.
+func (c *config) loadOptions() []cwlcore.LoadOption {
+	if !c.enableExt {
+		return nil
+	}
+
+	return []cwlcore.LoadOption{cwlcore.WithLoopExtension()}
+}
+
 // parseFlags reads args into a config.
 func parseFlags(args []string, stderr io.Writer) (*config, error) {
-	cfg := &config{stage: StageTyped, format: cwlcli.FormatJSON, document: "", version: false, help: false}
+	cfg := &config{
+		stage: StageTyped, format: cwlcli.FormatJSON, document: "", enableExt: false, version: false, help: false,
+	}
 
 	fs := flag.NewFlagSet(toolName, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -99,6 +113,7 @@ func parseFlags(args []string, stderr io.Writer) (*config, error) {
 
 	fs.Var(&cfg.stage, "stage", "which representation to dump: "+Stages())
 	fs.Var(&cfg.format, "format", "output encoding: "+cwlcli.Formats())
+	fs.BoolVar(&cfg.enableExt, "enable-ext", false, "accept the cwltool:Loop extension on CWL v1.2 documents")
 	fs.BoolVar(&cfg.version, "version", false, "print version information and exit")
 
 	err := fs.Parse(args)

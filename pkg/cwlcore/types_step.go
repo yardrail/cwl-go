@@ -15,6 +15,8 @@ type WorkflowStep struct {
 	Requirements  []ProcessRequirement
 	Hints         []Hint
 	Scatter       []string
+	// Loop is non-nil when the step iterates under the cwltool:Loop extension; see [StepLoop].
+	Loop *StepLoop
 }
 
 // StepRun is the `string | Process` union for a step's run field.

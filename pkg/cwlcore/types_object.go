@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/yardrail/cwl-go/pkg/salad"
 )
@@ -66,12 +67,55 @@ func fileURI(local string) string {
 	return uri.String()
 }
 
-func pathDirname(p string) string {
+// PathDirname returns the directory part of a path or URI. For a remote URI
+// only the URI's path is trimmed: s3://bucket/a/x.txt gives s3://bucket/a.
+// [filepath.Dir] would clean the "//" after the scheme into "s3:/bucket/a".
+func PathDirname(p string) string {
 	if p == "" {
 		return ""
 	}
 
+	if uri, ok := splitRemote(p); ok {
+		return uri.prefix + path.Dir(uri.path)
+	}
+
 	return filepath.Dir(p)
+}
+
+// PathJoin joins rel onto base, a directory path or URI. For a remote base
+// rel is joined onto the URI's path, keeping its scheme and authority.
+func PathJoin(base, rel string) string {
+	if uri, ok := splitRemote(base); ok {
+		return uri.prefix + path.Join(uri.path, rel)
+	}
+
+	return filepath.Join(base, rel)
+}
+
+// remoteURI is a remote URI split into "scheme://authority" and its path.
+type remoteURI struct {
+	prefix string
+	// path starts with "/" ("/" when the URI has none). It is kept as
+	// written, not unescaped, so a URI rebuilt from it matches the location
+	// it came from.
+	path string
+}
+
+// splitRemote splits a remote URI. ok is false for local paths and for
+// remote URIs without an authority ("urn:...").
+func splitRemote(p string) (remoteURI, bool) {
+	if !IsRemoteScheme(p) {
+		return remoteURI{prefix: "", path: ""}, false
+	}
+
+	scheme, rest, found := strings.Cut(p, "://")
+	if !found {
+		return remoteURI{prefix: "", path: ""}, false
+	}
+
+	authority, rawPath, _ := strings.Cut(rest, "/")
+
+	return remoteURI{prefix: scheme + "://" + authority, path: "/" + rawPath}, true
 }
 
 // PathBasename returns the final component of a path or URI.
@@ -139,7 +183,7 @@ func (f *File) Dirname() string { return f.dirname }
 // SetPath sets path and derives location and dirname atomically.
 func (f *File) SetPath(p string) {
 	f.path = p
-	f.dirname = pathDirname(p)
+	f.dirname = PathDirname(p)
 
 	switch {
 	case p == "":
@@ -164,7 +208,7 @@ func (f *File) SetLocation(loc string) {
 func (f *File) SetPathAndLocation(p, loc string) {
 	f.path = p
 	f.location = loc
-	f.dirname = pathDirname(p)
+	f.dirname = PathDirname(p)
 }
 
 // Class returns ClassFile.

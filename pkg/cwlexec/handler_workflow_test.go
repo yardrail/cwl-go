@@ -561,9 +561,25 @@ func TestSubResultMapsEveryRunStatus(t *testing.T) {
 func TestDecodeSubworkflowSuspensionRejectsRubbish(t *testing.T) {
 	t.Parallel()
 
-	_, err := DecodeSubworkflowSuspension([]byte("not json"))
-	if err == nil {
-		t.Fatal("a payload that is not this handler's must not decode")
+	rubbish := []struct {
+		wantIs  error
+		name    string
+		payload string
+	}{
+		{name: "truncated JSON", payload: "{"},
+		{name: "no state", payload: `{}`, wantIs: ErrSubworkflowPayload},
+		{name: "null state", payload: `{"state":null,"suspensions":[]}`, wantIs: ErrSubworkflowPayload},
+	}
+
+	for _, tc := range rubbish {
+		_, err := DecodeSubworkflowSuspension([]byte(tc.payload))
+		if err == nil {
+			t.Fatalf("%s: a payload that is not this handler's must not decode", tc.name)
+		}
+
+		if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
+			t.Fatalf("%s: error = %v, want %v", tc.name, err, tc.wantIs)
+		}
 	}
 
 	// An empty payload decodes to an empty snapshot rather than failing, so a caller reading a

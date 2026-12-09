@@ -135,7 +135,7 @@ func TestFillListingsCompletesADirectoryNothingRead(t *testing.T) {
 	tool := outTestTool(outTestParam("#tool/d", outTypeDirectory, outListingBinding(outNameTree, "")))
 	value := outWantDirectory(t, outCollect(t, tool, dir, 0))
 
-	outFillListingsLocal(value)
+	outFillListingsLocal(value, outComputeChecksums)
 
 	assertDeepEqual(t, "listing", outEntryNames(t, value.Listing), []string{outNameA, outNameSub})
 
@@ -163,7 +163,7 @@ func TestCollectOutputsShallowListing(t *testing.T) {
 
 	// The publication pass then descends into what it left: a listing already set is kept and
 	// completed, never replaced.
-	outFillListingsLocal(value)
+	outFillListingsLocal(value, outComputeChecksums)
 	assertDeepEqual(t, "listing", outEntryNames(t, value.Listing), []string{outNameA, outNameSub})
 	assertDeepEqual(t, "sub listing", outEntryNames(t, sub.Listing), []string{outNameB, outNameDeeper})
 
@@ -267,7 +267,7 @@ func TestDeepListingStopsAtASymlinkLoop(t *testing.T) {
 	// The publication pass reads the link once, because it starts a fresh walk there and the loop
 	// has not been seen yet on that branch. What it must not do is keep going: the copy of the
 	// link one level down closes the cycle, and its listing stays unread.
-	outFillListingsLocal(value)
+	outFillListingsLocal(value, outComputeChecksums)
 	assertDeepEqual(t, "loop listing", outEntryNames(t, loop.Listing), []string{outNameA, "loop"})
 
 	if inner := outSubdirectory(t, loop.Listing, "loop"); inner.Listing != nil {
@@ -301,7 +301,7 @@ func TestListDirectoryOnAMissingDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 	gone := filepath.Join(tmpDir, "gone")
 
-	_, err := outListDirectory(gone, outShallowWalk, nil, NewLocalDirFS(tmpDir), tmpDir)
+	_, err := outListDirectory(gone, outShallowWalk, nil, NewLocalDirFS(tmpDir), tmpDir, outComputeChecksums)
 	if err == nil {
 		t.Fatal("outListDirectory on a missing directory succeeded, want an error")
 	}
@@ -313,7 +313,24 @@ func TestListingEntryOnAMissingPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	gone := filepath.Join(tmpDir, "gone")
 
-	_, err := outListingEntry(gone, outShallowWalk, nil, NewLocalDirFS(tmpDir), tmpDir)
+	err := os.WriteFile(gone, nil, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ReadDir = %v, %v; want one entry", entries, err)
+	}
+
+	err = os.Remove(gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = outListingEntry(
+		gone, entries[0], outShallowWalk, nil, NewLocalDirFS(tmpDir), tmpDir, outComputeChecksums,
+	)
 	if err == nil {
 		t.Fatal("outListingEntry on a missing path succeeded, want an error")
 	}
@@ -741,7 +758,7 @@ func TestCollectOutputsCompletesADirectoryInsideAnExpressionResult(t *testing.T)
 		t.Fatalf("found = %#v, want a *cwlcore.Directory", report["found"])
 	}
 
-	outFillListingsLocal(outputs["report"])
+	outFillListingsLocal(outputs["report"], outComputeChecksums)
 	assertDeepEqual(t, "listing", outEntryNames(t, found.Listing), []string{outNameA, outNameSub})
 }
 
@@ -764,7 +781,7 @@ func TestFillListingsLeavesAnUnreadableDirectoryUncompleted(t *testing.T) {
 	}
 
 	value := outWantDirectory(t, outputs)
-	outFillListingsLocal(value)
+	outFillListingsLocal(value, outComputeChecksums)
 
 	// An expression may name a directory that is not there — one a later stage will create, say.
 	// Completing the value is a courtesy, so failing to is not a reason to refuse the output.
@@ -788,7 +805,7 @@ func TestFillListingsLeavesADirectoryItCannotWalkUncompleted(t *testing.T) {
 	tool := outTestTool(outTestParam("#tool/d", outTypeDirectory, outGlobBinding(outNameTree)))
 	value := outWantDirectory(t, outCollect(t, tool, dir, 0))
 
-	outFillListingsLocal(value)
+	outFillListingsLocal(value, outComputeChecksums)
 
 	// The walk cannot measure an entry that leads nowhere. A loadListing that asked for the
 	// listing reports that; the completion pass, which nobody asked for, does not.

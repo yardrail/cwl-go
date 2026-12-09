@@ -22,7 +22,7 @@ func TestOutRemeasureFS(t *testing.T) {
 	}
 	file.SetPath(fakeOutdir + "/" + testDataBin)
 
-	outRemeasure(file, mfs, fakeOutdir)
+	outRemeasure(file, mfs, fakeOutdir, outComputeChecksums)
 
 	if !file.Size.IsSet() || file.Size.Int() != int64(len(content)) {
 		t.Errorf("size = %v, want %d", file.Size, len(content))
@@ -43,7 +43,7 @@ func TestOutRemeasureSkipsPathOutsideOutdir(t *testing.T) {
 	file.SetPath("/somewhere/else/" + testDataBin)
 
 	mfs := mapWriteFS{fstest.MapFS{}}
-	outRemeasure(file, mfs, fakeOutdir)
+	outRemeasure(file, mfs, fakeOutdir, outComputeChecksums)
 
 	if file.Size.IsSet() {
 		t.Error("should not measure a file outside outdir")

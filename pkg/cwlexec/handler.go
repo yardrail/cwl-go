@@ -80,6 +80,8 @@ type StepCall struct {
 	Eval *cwlcore.Evaluator
 	// Logger may be nil; use [StepCall.Log] for a nil-safe accessor.
 	Logger *slog.Logger
+	// NoComputeChecksum is [Config.NoComputeChecksum]: collect output Files without hashing them.
+	NoComputeChecksum bool
 }
 
 // StepHandler executes one invocation of a process class. Must be safe for concurrent use.

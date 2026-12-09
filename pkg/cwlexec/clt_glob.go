@@ -85,7 +85,7 @@ func (c *outputCollector) collectMatch(
 		return nil, err
 	}
 
-	return outCollectPath(local, binding, c.outfs, c.outdir)
+	return outCollectPath(local, binding, c.outfs, c.outdir, c.checksums)
 }
 
 // checkRetrievable rejects a matched path whose symlink chain leads outside the output and input directories.
@@ -359,7 +359,7 @@ func outRelSlash(outdir, local string) (string, error) {
 
 // outCollectPath builds a File or Directory value for a matched path via the given FS.
 func outCollectPath(
-	local string, binding *cwlcore.CommandOutputBinding, fsys fs.FS, outdir string,
+	local string, binding *cwlcore.CommandOutputBinding, fsys fs.FS, outdir string, sums outChecksums,
 ) (cwlcore.FileOrDirectory, error) {
 	rel, err := outRelSlash(outdir, local)
 	if err != nil {
@@ -372,22 +372,27 @@ func outCollectPath(
 	}
 
 	if info.IsDir() {
-		return outCollectDirectory(local, binding.LoadListing, fsys, outdir)
+		return outCollectDirectory(local, binding.LoadListing, fsys, outdir, sums)
 	}
 
-	return outCollectFile(local, binding, fsys, outdir)
+	return outCollectFile(local, binding, fsys, outdir, sums, info)
 }
 
-// outCollectFile builds a File value with size, checksum, and optionally contents via the given FS.
+// outCollectFile builds a File value with size, checksum unless sums skips it, and optionally contents
+// via the given FS. known is metadata the caller already has for local, or nil; see [outMeasureFS].
 func outCollectFile(
-	local string, binding *cwlcore.CommandOutputBinding, fsys fs.FS, outdir string,
+	local string, binding *cwlcore.CommandOutputBinding, fsys fs.FS, outdir string, sums outChecksums,
+	known fs.FileInfo,
 ) (*cwlcore.File, error) {
 	rel, err := outRelSlash(outdir, local)
 	if err != nil {
 		return nil, err
 	}
 
-	stats, err := outDigestFS(fsys, rel)
+	stats, err := outMeasureFS(fsys, rel, outNeed{
+		checksum: sums == outComputeChecksums,
+		contents: binding.LoadContents,
+	}, known)
 	if err != nil {
 		return nil, err
 	}
@@ -408,16 +413,19 @@ func outMeasureFile(local string) (*cwlcore.File, error) {
 	return outCollectFile(
 		local,
 		&cwlcore.CommandOutputBinding{OutputEval: "", LoadListing: "", Glob: nil, LoadContents: false},
-		NewLocalDirFS(filepath.Dir(local)), filepath.Dir(local),
+		NewLocalDirFS(filepath.Dir(local)), filepath.Dir(local), outComputeChecksums, nil,
 	)
 }
 
-// outMeasureFileFS builds a File value with size and checksum but no contents, reading from fsys.
-func outMeasureFileFS(local string, fsys fs.FS, outdir string) (*cwlcore.File, error) {
+// outMeasureFileFS builds a File value with size, checksum unless sums skips it, and no contents,
+// reading from fsys. known is metadata the caller already has for local, or nil.
+func outMeasureFileFS(
+	local string, fsys fs.FS, outdir string, sums outChecksums, known fs.FileInfo,
+) (*cwlcore.File, error) {
 	return outCollectFile(
 		local,
 		&cwlcore.CommandOutputBinding{OutputEval: "", LoadListing: "", Glob: nil, LoadContents: false},
-		fsys, outdir,
+		fsys, outdir, sums, known,
 	)
 }
 
@@ -450,11 +458,11 @@ const (
 
 // outCollectDirectory builds a Directory value with listing depth per loadListing. nil listing means unread.
 func outCollectDirectory(
-	local string, mode cwlcore.LoadListingEnum, fsys fs.FS, outdir string,
+	local string, mode cwlcore.LoadListingEnum, fsys fs.FS, outdir string, sums outChecksums,
 ) (*cwlcore.Directory, error) {
 	switch mode {
 	case cwlcore.LoadListingShallow:
-		return outListDirectory(local, outShallowWalk, nil, fsys, outdir)
+		return outListDirectory(local, outShallowWalk, nil, fsys, outdir, sums)
 	case cwlcore.LoadListingDeep:
 		rel, err := outRelSlash(outdir, local)
 		if err != nil {
@@ -462,7 +470,7 @@ func outCollectDirectory(
 		}
 
 		return outListDirectory(
-			local, outDeepWalk, []string{outResolveWalkKey(fsys, rel)}, fsys, outdir,
+			local, outDeepWalk, []string{outResolveWalkKey(fsys, rel)}, fsys, outdir, sums,
 		)
 	default:
 		return outNewDirectory(local), nil
@@ -471,7 +479,7 @@ func outCollectDirectory(
 
 // outListDirectory builds a Directory with its listing read via fsys. walked prevents cycles.
 func outListDirectory(
-	local string, depth outListingDepth, walked []string, fsys fs.FS, outdir string,
+	local string, depth outListingDepth, walked []string, fsys fs.FS, outdir string, sums outChecksums,
 ) (*cwlcore.Directory, error) {
 	rel, err := outRelSlash(outdir, local)
 	if err != nil {
@@ -488,7 +496,7 @@ func outListDirectory(
 
 	for _, entry := range entries {
 		value, err := outListingEntry(
-			filepath.Join(local, entry.Name()), depth, walked, fsys, outdir,
+			filepath.Join(local, entry.Name()), entry, depth, walked, fsys, outdir, sums,
 		)
 		if err != nil {
 			return nil, err
@@ -504,20 +512,21 @@ func outListDirectory(
 
 // outListingEntry builds one directory listing entry. Deep-walked subdirs get their own listing.
 func outListingEntry(
-	local string, depth outListingDepth, walked []string, fsys fs.FS, outdir string,
+	local string, entry fs.DirEntry, depth outListingDepth, walked []string, fsys fs.FS, outdir string,
+	sums outChecksums,
 ) (cwlcore.FileOrDirectory, error) {
 	rel, err := outRelSlash(outdir, local)
 	if err != nil {
 		return nil, err
 	}
 
-	info, err := fs.Stat(fsys, rel)
+	info, err := outEntryInfo(fsys, rel, entry)
 	if err != nil {
 		return nil, err
 	}
 
 	if !info.IsDir() {
-		return outMeasureFileFS(local, fsys, outdir)
+		return outMeasureFileFS(local, fsys, outdir, sums, info)
 	}
 
 	if depth != outDeepWalk {
@@ -539,7 +548,20 @@ func outListingEntry(
 		return outNewDirectory(local), nil
 	}
 
-	return outListDirectory(local, outDeepWalk, append(walked, walkKey), fsys, outdir)
+	return outListDirectory(local, outDeepWalk, append(walked, walkKey), fsys, outdir, sums)
+}
+
+// outEntryInfo returns the metadata of a listing entry at rel: the listing's own for a plain file or
+// directory, which a remote listing already holds, and a Stat that follows the link for anything else.
+func outEntryInfo(fsys fs.FS, rel string, entry fs.DirEntry) (fs.FileInfo, error) {
+	if entry.Type()&^fs.ModeDir == 0 {
+		info, err := entry.Info()
+		if err == nil {
+			return info, nil
+		}
+	}
+
+	return fs.Stat(fsys, rel)
 }
 
 // outResolveWalkKey resolves a relative path through SymlinkEvaluator if available,
@@ -586,23 +608,23 @@ func outNewFile(local string) *cwlcore.File {
 // collection, so in-flight values reflect current disk state rather than frozen snapshots.
 
 // outFillListings ensures every Directory in value has a listing. Errors are silently ignored.
-func outFillListings(value any, fsys fs.FS, outdir string) {
+func outFillListings(value any, fsys fs.FS, outdir string, sums outChecksums) {
 	switch typed := value.(type) {
 	case *cwlcore.Directory:
 		if typed != nil {
-			outFillDirectory(typed, fsys, outdir)
+			outFillDirectory(typed, fsys, outdir, sums)
 		}
 	case *cwlcore.File:
 		if typed != nil {
-			outFillEntries(typed.SecondaryFiles, fsys, outdir)
+			outFillEntries(typed.SecondaryFiles, fsys, outdir, sums)
 		}
 	case []any:
 		for _, item := range typed {
-			outFillListings(item, fsys, outdir)
+			outFillListings(item, fsys, outdir, sums)
 		}
 	case map[string]any:
 		for _, field := range typed {
-			outFillListings(field, fsys, outdir)
+			outFillListings(field, fsys, outdir, sums)
 		}
 	default:
 	}
@@ -610,40 +632,41 @@ func outFillListings(value any, fsys fs.FS, outdir string) {
 
 // outFillListingsLocal is the host-filesystem variant of [outFillListings]. Each Directory
 // is read through a [LocalDirFS] rooted at its own path — the explicit choice for code
-// that knows its values live on the host, such as workflow-level output assembly.
-func outFillListingsLocal(value any) {
+// that knows its values live on the host, such as workflow-level output assembly. Listed Files are
+// hashed unless sums skips checksums.
+func outFillListingsLocal(value any, sums outChecksums) {
 	switch typed := value.(type) {
 	case *cwlcore.Directory:
 		if typed != nil {
-			outFillDirectoryLocal(typed)
+			outFillDirectoryLocal(typed, sums)
 		}
 	case *cwlcore.File:
 		if typed != nil {
-			outFillEntriesLocal(typed.SecondaryFiles)
+			outFillEntriesLocal(typed.SecondaryFiles, sums)
 		}
 	case []any:
 		for _, item := range typed {
-			outFillListingsLocal(item)
+			outFillListingsLocal(item, sums)
 		}
 	case map[string]any:
 		for _, field := range typed {
-			outFillListingsLocal(field)
+			outFillListingsLocal(field, sums)
 		}
 	default:
 	}
 }
 
 // outFillEntriesLocal is the host-filesystem variant of [outFillEntries].
-func outFillEntriesLocal(entries []cwlcore.FileOrDirectory) {
+func outFillEntriesLocal(entries []cwlcore.FileOrDirectory, sums outChecksums) {
 	for _, entry := range entries {
-		outFillListingsLocal(entry)
+		outFillListingsLocal(entry, sums)
 	}
 }
 
 // outFillDirectoryLocal completes one Directory using the host filesystem.
-func outFillDirectoryLocal(dir *cwlcore.Directory) {
+func outFillDirectoryLocal(dir *cwlcore.Directory, sums outChecksums) {
 	if dir.Listing != nil {
-		outFillEntriesLocal(dir.Listing)
+		outFillEntriesLocal(dir.Listing, sums)
 
 		return
 	}
@@ -652,29 +675,29 @@ func outFillDirectoryLocal(dir *cwlcore.Directory) {
 		return
 	}
 
-	dir.Listing = outReadListing(dir.Path(), NewLocalDirFS(dir.Path()), dir.Path())
+	dir.Listing = outReadListing(dir.Path(), NewLocalDirFS(dir.Path()), dir.Path(), sums)
 }
 
 // outFillEntries completes listings for each entry.
-func outFillEntries(entries []cwlcore.FileOrDirectory, fsys fs.FS, outdir string) {
+func outFillEntries(entries []cwlcore.FileOrDirectory, fsys fs.FS, outdir string, sums outChecksums) {
 	for _, entry := range entries {
-		outFillListings(entry, fsys, outdir)
+		outFillListings(entry, fsys, outdir, sums)
 	}
 }
 
 // outFillDirectory completes one Directory. Existing listings are kept and descended into.
-func outFillDirectory(dir *cwlcore.Directory, fsys fs.FS, outdir string) {
+func outFillDirectory(dir *cwlcore.Directory, fsys fs.FS, outdir string, sums outChecksums) {
 	if dir.Listing != nil {
-		outFillEntries(dir.Listing, fsys, outdir)
+		outFillEntries(dir.Listing, fsys, outdir, sums)
 
 		return
 	}
 
-	dir.Listing = outReadListing(dir.Path(), fsys, outdir)
+	dir.Listing = outReadListing(dir.Path(), fsys, outdir, sums)
 }
 
 // outReadListing reads the full tree under local, returning nil on error.
-func outReadListing(local string, fsys fs.FS, outdir string) []cwlcore.FileOrDirectory {
+func outReadListing(local string, fsys fs.FS, outdir string, sums outChecksums) []cwlcore.FileOrDirectory {
 	rel, relErr := filepath.Rel(outdir, local)
 	if relErr != nil {
 		return nil
@@ -688,7 +711,7 @@ func outReadListing(local string, fsys fs.FS, outdir string) []cwlcore.FileOrDir
 	}
 
 	read, err := outListDirectory(
-		local, outDeepWalk, []string{outResolveWalkKey(fsys, relSlash)}, fsys, outdir,
+		local, outDeepWalk, []string{outResolveWalkKey(fsys, relSlash)}, fsys, outdir, sums,
 	)
 	if err != nil {
 		return nil

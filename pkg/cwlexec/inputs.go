@@ -58,6 +58,9 @@ type sink struct {
 
 	// StepInput is true for step inputs, false for workflow outputs.
 	StepInput bool
+
+	// Checksums says whether a workflow output's Directory listings, filled in here, hash their Files.
+	Checksums outChecksums
 }
 
 // value resolves the sink: reads sources, merges, applies pickValue.
@@ -84,7 +87,7 @@ func (s *sink) value(lookup sourceLookup) (any, error) {
 	}
 
 	if !s.StepInput {
-		outFillListingsLocal(picked)
+		outFillListingsLocal(picked, s.Checksums)
 	}
 
 	return picked, s.checkType(picked)
@@ -226,6 +229,7 @@ func resolveInput(step *plannedStep, in *cwlcore.WorkflowStepInput, lookup sourc
 		Sources:   in.Source,
 		Type:      cwlcore.TypeRef{},
 		StepInput: true,
+		Checksums: step.pending.checksums,
 	}
 
 	var value any
@@ -324,6 +328,9 @@ type pendingValues struct {
 
 	// resolver resolves file paths from prior step outputs. Nil means local filesystem.
 	resolver OutputResolver
+
+	// checksums says whether Files in a loadListing listing are hashed.
+	checksums outChecksums
 }
 
 // deferredValue is a materialized default value, deferring error reporting until use.
@@ -340,7 +347,7 @@ func (d deferredValue) get() (any, error) {
 // newProcessValues collects the run process's types, defaults, and load settings.
 func newProcessValues(
 	ctx context.Context, run cwlcore.Process, scope *cwlcore.RequirementScope, decls []portDecl,
-	resolver OutputResolver,
+	resolver OutputResolver, sums outChecksums,
 ) *pendingValues {
 	base := documentDir(run)
 	listing, _ := loadListingDefault(scope)
@@ -356,6 +363,7 @@ func newProcessValues(
 		secondary:      nil,
 		listingDefault: listing,
 		resolver:       resolver,
+		checksums:      sums,
 	}
 
 	for index := range decls {
@@ -376,9 +384,9 @@ func newProcessValues(
 // newPendingValues extends [newProcessValues] with step-level defaults and load requests.
 func newPendingValues(
 	ctx context.Context, sc cwlcore.StepContainer, step *plannedStep, decls []portDecl,
-	resolver OutputResolver,
+	resolver OutputResolver, sums outChecksums,
 ) *pendingValues {
-	pending := newProcessValues(ctx, step.run, step.scope, decls, resolver)
+	pending := newProcessValues(ctx, step.run, step.scope, decls, resolver, sums)
 	pending.stepBase = documentDir(sc)
 	pending.secondary = stepSecondaryDecls(step.run, step.scope)
 
@@ -499,7 +507,7 @@ func (p *pendingValues) loadOne(name string, value any) (any, error) {
 
 		return loadFileContents(typed, p.resolver)
 	case *cwlcore.Directory:
-		return loadDirectoryListing(typed, p.listingFor(name), p.resolver)
+		return loadDirectoryListing(typed, p.listingFor(name), p.resolver, p.checksums)
 	default:
 		return value, nil
 	}
@@ -512,7 +520,9 @@ func readsListing(mode cwlcore.LoadListingEnum) bool {
 
 // loadDirectoryListing reads a Directory's listing from disk at the requested depth.
 // Skips if listing is already set, mode is no_listing, or path is empty.
-func loadDirectoryListing(dir *cwlcore.Directory, mode cwlcore.LoadListingEnum, resolver OutputResolver) (any, error) {
+func loadDirectoryListing(
+	dir *cwlcore.Directory, mode cwlcore.LoadListingEnum, resolver OutputResolver, sums outChecksums,
+) (any, error) {
 	if !readsListing(mode) || dir.Listing != nil || dir.Path() == "" {
 		return dir, nil
 	}
@@ -534,7 +544,7 @@ func loadDirectoryListing(dir *cwlcore.Directory, mode cwlcore.LoadListingEnum, 
 		fsys = NewLocalDirFS(dir.Path())
 	}
 
-	listed, err := outCollectDirectory(dir.Path(), mode, fsys, dir.Path())
+	listed, err := outCollectDirectory(dir.Path(), mode, fsys, dir.Path(), sums)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrLoadListing, dir.Path(), err)
 	}
@@ -546,6 +556,7 @@ func loadDirectoryListing(dir *cwlcore.Directory, mode cwlcore.LoadListingEnum, 
 }
 
 // loadFileContents reads a File's contents from disk. Returns a copy to avoid mutating shared values.
+// Only the leading bytes are read: enough for File.contents, or to know the file is over the limit.
 func loadFileContents(file *cwlcore.File, resolver OutputResolver) (any, error) {
 	if file.Contents.IsSet() || file.Path() == "" {
 		return file, nil
@@ -567,9 +578,9 @@ func loadFileContents(file *cwlcore.File, resolver OutputResolver) (any, error) 
 			return nil, fmt.Errorf("%w: %s: %w", ErrLoadContents, file.Path(), err)
 		}
 
-		stats, err = outDigestFS(fsys, name)
+		stats, err = outHeadFS(fsys, name)
 	} else {
-		stats, err = outDigest(file.Path())
+		stats, err = outHead(file.Path())
 	}
 
 	if err != nil {

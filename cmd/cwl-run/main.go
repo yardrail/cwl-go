@@ -88,6 +88,7 @@ type config struct {
 	process        string // CWL document path or URL
 	job            string // job order path, or empty
 	outdir         string // output directory, or empty for cwd
+	noChecksum     bool
 	noContainer    bool
 	noMatchUser    bool
 	noReadOnly     bool
@@ -101,7 +102,7 @@ type config struct {
 // parseFlags reads args into a config.
 func parseFlags(args []string, stderr io.Writer) (*config, error) {
 	cfg := &config{
-		process: "", job: "", outdir: "",
+		process: "", job: "", outdir: "", noChecksum: false,
 		noContainer: false, noMatchUser: false, noReadOnly: false, leaveContainer: false,
 		quiet: false, verbose: false, version: false, help: false,
 	}
@@ -111,6 +112,8 @@ func parseFlags(args []string, stderr io.Writer) (*config, error) {
 	fs.Usage = func() { fmt.Fprint(stderr, usageText()) }
 
 	fs.StringVar(&cfg.outdir, "outdir", "", "write the run's output files under this directory")
+	fs.BoolVar(&cfg.noChecksum, "no-compute-checksum", false,
+		"do not read output files to compute their checksum")
 	fs.BoolVar(&cfg.noContainer, "no-container", false,
 		"do not run tools in a software container, even where DockerRequirement is a hint")
 	fs.BoolVar(&cfg.noMatchUser, "no-match-user", false,

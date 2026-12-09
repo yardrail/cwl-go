@@ -37,7 +37,7 @@ const (
 // CollectOutputs gathers outputs from outdir, returning the output object keyed by short name.
 // outdir must be absolute. Does not classify exit codes; see [ClassifyExit].
 func CollectOutputs(tool *cwlcore.CommandLineTool, outdir string, outfs WriteFS, exitCode int,
-	inputs map[string]any, eval *cwlcore.Evaluator, rt cwlcore.RuntimeContext,
+	inputs map[string]any, eval *cwlcore.Evaluator, rt cwlcore.RuntimeContext, opts ...CollectOption,
 ) (map[string]any, error) {
 	if !filepath.IsAbs(outdir) {
 		return nil, fmt.Errorf("%w: %q", ErrOutputDir, outdir)
@@ -45,6 +45,9 @@ func CollectOutputs(tool *cwlcore.CommandLineTool, outdir string, outfs WriteFS,
 
 	collector := newOutputCollector(tool, outdir, outfs, inputs,
 		withEvaluator(eval), withRuntime(rt), withExitCode(exitCode))
+	for _, opt := range opts {
+		opt.applyCollect(collector)
+	}
 
 	outputs := make(map[string]any, len(tool.Outputs))
 
@@ -61,6 +64,37 @@ func CollectOutputs(tool *cwlcore.CommandLineTool, outdir string, outfs WriteFS,
 	}
 
 	return outputs, nil
+}
+
+// CollectOption adjusts [CollectOutputs] behavior. [WithNoComputeChecksum] makes one.
+type CollectOption interface {
+	applyCollect(collector *outputCollector)
+}
+
+// ChecksumOption is the option [WithNoComputeChecksum] returns, accepted by both [CollectOutputs]
+// and [LoadOutputJSON].
+type ChecksumOption struct{}
+
+// WithNoComputeChecksum collects output Files without reading them to hash: File.checksum is left
+// unset (it is optional in CWL) and File.size comes from the file's metadata, one Stat or the
+// directory listing that found it. A file is still read for loadContents, but only as far as
+// File.contents allows, and a File naming something other than a regular file is read to size it,
+// as without the option. Two values keep a checksum: a File literal built in an expression, measured
+// from contents already in memory, and a File whose cwl.output.json entry states one. A size a
+// cwl.output.json entry states is kept as written, where without the option the file is re-measured.
+// See [Config.NoComputeChecksum].
+func WithNoComputeChecksum() ChecksumOption {
+	return ChecksumOption{}
+}
+
+// applyCollect makes the collector skip checksums.
+func (ChecksumOption) applyCollect(collector *outputCollector) {
+	collector.checksums = outSkipChecksums
+}
+
+// applyOutputJSON makes cwl.output.json binding skip checksums.
+func (ChecksumOption) applyOutputJSON(settings *outputJSONSettings) {
+	settings.checksums = outSkipChecksums
 }
 
 // ClassifyExit maps an exit code to a Status per the tool's success/failure code lists.
@@ -128,16 +162,17 @@ func outGeneratedStreamFile(tool *cwlcore.CommandLineTool, stream Stream) string
 
 // outputCollector carries the fixed context of one [CollectOutputs] call.
 type outputCollector struct {
-	tool     *cwlcore.CommandLineTool
-	eval     *cwlcore.Evaluator
-	scope    *cwlcore.RequirementScope
-	inputs   map[string]any         // expression-ready input object
-	roots    []string               // allowed paths for containment checks
-	runtime  cwlcore.RuntimeContext // runtime.* context (exitCode undefined here)
-	outdir   string                 // cleaned absolute output directory
-	outfs    WriteFS                // filesystem backing outdir
-	outroot  string                 // symlink-resolved outdir
-	exitCode int                    // process exit code, for outputEval only
+	tool      *cwlcore.CommandLineTool
+	eval      *cwlcore.Evaluator
+	scope     *cwlcore.RequirementScope
+	inputs    map[string]any         // expression-ready input object
+	roots     []string               // allowed paths for containment checks
+	runtime   cwlcore.RuntimeContext // runtime.* context (exitCode undefined here)
+	outdir    string                 // cleaned absolute output directory
+	outfs     WriteFS                // filesystem backing outdir
+	outroot   string                 // symlink-resolved outdir
+	exitCode  int                    // process exit code, for outputEval only
+	checksums outChecksums           // whether collected Files are hashed
 }
 
 // newOutputCollector builds the shared context for output collection.
@@ -158,6 +193,12 @@ func withRuntime(rt cwlcore.RuntimeContext) outputCollectorOption {
 func withExitCode(code int) outputCollectorOption {
 	return func(c *outputCollector) {
 		c.exitCode = code
+	}
+}
+
+func withChecksums(sums outChecksums) outputCollectorOption {
+	return func(c *outputCollector) {
+		c.checksums = sums
 	}
 }
 
@@ -188,10 +229,11 @@ func newOutputCollector(
 			Outdir:     "",
 			Tmpdir:     "",
 		},
-		outdir:   dir,
-		outfs:    outfs,
-		outroot:  outResolvePath(dir),
-		exitCode: 0,
+		outdir:    dir,
+		outfs:     outfs,
+		outroot:   outResolvePath(dir),
+		exitCode:  0,
+		checksums: outComputeChecksums,
 	}
 
 	for _, opt := range opts {

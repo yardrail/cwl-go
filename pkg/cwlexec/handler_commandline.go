@@ -564,7 +564,15 @@ func (i *invocation) collect(exitCode int) (map[string]any, error) {
 
 	outfs := i.inv.OutFS()
 
-	outputs, err := LoadOutputJSON(view, i.outdir, outfs, inputs, WithHostPaths(i.mapper.hostOutputPath))
+	jsonOpts := []OutputJSONOption{WithHostPaths(i.mapper.hostOutputPath)}
+	collectOpts := []CollectOption(nil)
+
+	if i.call.NoComputeChecksum {
+		jsonOpts = append(jsonOpts, WithNoComputeChecksum())
+		collectOpts = append(collectOpts, WithNoComputeChecksum())
+	}
+
+	outputs, err := LoadOutputJSON(view, i.outdir, outfs, inputs, jsonOpts...)
 	if err == nil {
 		return outputs, nil
 	}
@@ -573,7 +581,7 @@ func (i *invocation) collect(exitCode int) (map[string]any, error) {
 		return nil, err
 	}
 
-	return CollectOutputs(view, i.outdir, outfs, exitCode, inputs, i.eval, i.runtime)
+	return CollectOutputs(view, i.outdir, outfs, exitCode, inputs, i.eval, i.runtime, collectOpts...)
 }
 
 // hostInputs returns the input object with host-side paths for output collection.

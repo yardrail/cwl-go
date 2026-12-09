@@ -252,7 +252,7 @@ func TestDirsForLeavesUnconfiguredBasesUnset(t *testing.T) {
 
 	cfg := &Config{}
 
-	assertDeepEqual(t, "directories", cfg.dirsFor("s1", nil), stepDirs{})
+	assertDeepEqual(t, "directories", cfg.dirsFor("s1", nil, 0), stepDirs{})
 }
 
 func TestSanitizePathSegment(t *testing.T) {

@@ -11,6 +11,7 @@ type runJob struct {
 	inputs     map[string]any
 	index      []int
 	err        error
+	iteration  int // 1-based loop iteration; 0 for a step that is not a loop
 	dispatched bool
 }
 
@@ -177,8 +178,12 @@ func (l *runLoop) adopt(step *plannedStep, recorded *stepState, jobs []runJob, s
 	}
 }
 
-// gateJobs applies valueFrom and `when` to each pending invocation.
+// gateJobs applies valueFrom and `when` to each pending invocation. A loop step's condition is its own.
 func (l *runLoop) gateJobs(step *plannedStep, recorded *stepState) error {
+	if step.loop != nil {
+		return l.beginLoop(step, recorded)
+	}
+
 	jobs := l.jobs[step.id]
 
 	for index := range jobs {
@@ -300,6 +305,11 @@ func (l *runLoop) record(finished *jobDone) {
 	job.Status = result.Status
 	job.Suspension = wireSuspension(result.Suspension)
 
+	if job.Suspension != nil {
+		// The invocation's own iteration, whatever the handler built its Suspension from.
+		job.Suspension.Iteration = finished.job.iteration
+	}
+
 	if err != nil {
 		job.Error = err.Error()
 		finished.job.err = err
@@ -309,7 +319,7 @@ func (l *runLoop) record(finished *jobDone) {
 		job.Outputs = projectOutputs(step.out, result.Outputs)
 	}
 
-	l.finishIfComplete(step, recorded)
+	l.settle(step, recorded)
 }
 
 // finishIfComplete completes the step once all its invocations have terminal outcomes.
@@ -428,7 +438,7 @@ func (l *runLoop) sourceValue(id string) (any, bool) {
 // expandJobs enumerates a step's invocations: one if unscattered, or one per scatter element.
 func expandJobs(step *plannedStep, inputs map[string]any) ([]runJob, []int, error) {
 	if len(step.scatter) == 0 {
-		return []runJob{{inputs: inputs, index: nil, err: nil, dispatched: false}}, nil, nil
+		return []runJob{{inputs: inputs, index: nil, err: nil, iteration: 0, dispatched: false}}, nil, nil
 	}
 
 	method := step.method
@@ -443,7 +453,7 @@ func expandJobs(step *plannedStep, inputs map[string]any) ([]runJob, []int, erro
 
 	jobs := make([]runJob, 0, len(expanded.Jobs))
 	for _, job := range expanded.Jobs {
-		jobs = append(jobs, runJob{inputs: job.Inputs, index: job.Index, err: nil, dispatched: false})
+		jobs = append(jobs, runJob{inputs: job.Inputs, index: job.Index, err: nil, iteration: 0, dispatched: false})
 	}
 
 	return jobs, expanded.OutShape.Dims, nil
@@ -489,7 +499,7 @@ func projectOutputs(ports []string, outputs map[string]any) map[string]any {
 
 // newCall builds the [StepCall] for one invocation, resolving resources and directories.
 func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
-	dirs := l.runner.cfg.dirsFor(step.id, job.index)
+	dirs := l.runner.cfg.dirsFor(step.id, job.index, job.iteration)
 
 	call := &StepCall{
 		StepID:            step.id,
@@ -497,6 +507,7 @@ func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
 		Class:             step.class,
 		Inputs:            projectDeclaredInputs(step, job.inputs),
 		ScatterIndex:      job.index,
+		Iteration:         job.iteration,
 		Requirements:      step.scope,
 		Resources:         Resources{Cores: 0, RAMMiB: 0, TmpDirMiB: 0, OutDirMiB: 0},
 		ContainerExecutor: l.runner.cfg.ContainerExecutor,

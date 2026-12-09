@@ -83,6 +83,8 @@ type stepSpec struct {
 	runOut   []string
 	scatter  []string
 	reqs     []cwlcore.ProcessRequirement
+	// loop names its entries and their sources by the step's own short port names.
+	loop *cwlcore.StepLoop
 }
 
 // wfSpec describes a whole workflow fixture.
@@ -167,7 +169,32 @@ func buildStep(spec *stepSpec) cwlcore.WorkflowStep {
 		Out:           buildStepOutputs(spec),
 		Requirements:  spec.reqs,
 		Scatter:       scatter,
+		Loop:          buildLoop(spec),
 	}
+}
+
+// buildLoop copies a step's loop with its entry and source names made absolute, as decoding resolves them.
+func buildLoop(spec *stepSpec) *cwlcore.StepLoop {
+	if spec.loop == nil {
+		return nil
+	}
+
+	loop := *spec.loop
+	loop.Inputs = make([]cwlcore.LoopInput, 0, len(spec.loop.Inputs))
+
+	for _, entry := range spec.loop.Inputs {
+		entry.ID = wfID(spec.name + "/" + entry.ID)
+
+		sources := make([]string, 0, len(entry.Source))
+		for _, source := range entry.Source {
+			sources = append(sources, wfID(spec.name+"/"+source))
+		}
+
+		entry.Source = sources
+		loop.Inputs = append(loop.Inputs, entry)
+	}
+
+	return &loop
 }
 
 // buildStepInputs assembles a step's input wirings.

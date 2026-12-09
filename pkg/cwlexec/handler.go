@@ -66,6 +66,9 @@ type StepCall struct {
 	Inputs map[string]any
 	// ScatterIndex is empty for unscattered steps.
 	ScatterIndex []int
+	// Iteration is the 1-based iteration of a loop step (the cwltool:Loop extension); 0 for any other step.
+	// An invocation is identified by StepID, ScatterIndex and Iteration together.
+	Iteration int
 	// Requirements may be nil (reads as empty scope).
 	Requirements      *cwlcore.RequirementScope
 	Resources         Resources
@@ -119,6 +122,8 @@ type Suspension struct {
 	ScatterIndex []int
 	Token        string
 	Payload      []byte
+	// Iteration is the 1-based loop iteration that suspended; 0 for a step that is not a loop.
+	Iteration int
 }
 
 // Success returns a successful Result carrying outputs.
@@ -143,6 +148,7 @@ func (c *StepCall) Suspend(token string, payload []byte) (Result, error) {
 		ScatterIndex: slices.Clone(c.ScatterIndex),
 		Token:        token,
 		Payload:      payload,
+		Iteration:    c.Iteration,
 	}
 
 	return Result{Status: StatusSuspended, Outputs: nil, Suspension: suspension, Process: nil}, nil

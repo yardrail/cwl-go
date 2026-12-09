@@ -85,6 +85,7 @@ func (e subworkflowEnv) childConfig(call *StepCall) *Config {
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,
+		MaxLoopIterations:   0,
 	}
 	if e.cfg != nil {
 		cfg = *e.cfg
@@ -231,6 +232,7 @@ func wireSuspensions(suspensions []Suspension) []suspensionJSON {
 			Token:        waiting.Token,
 			Payload:      waiting.Payload,
 			ScatterIndex: waiting.ScatterIndex,
+			Iteration:    waiting.Iteration,
 		})
 	}
 

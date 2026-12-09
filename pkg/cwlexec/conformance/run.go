@@ -89,6 +89,7 @@ func execute(
 		JSGlobals:           nil,
 		JSTimeSource:        nil,
 		ExecuteFunc:         nil,
+		MaxLoopIterations:   0,
 	}
 	registry := cwlexec.NewRegistry()
 

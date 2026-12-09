@@ -21,11 +21,18 @@ type suspensionJSON struct {
 	Token        string `json:"token,omitempty"`
 	Payload      []byte `json:"payload,omitempty"`
 	ScatterIndex []int  `json:"scatterIndex,omitempty"`
+	Iteration    int    `json:"iteration,omitempty"`
 }
 
 // asSuspension renders the wire shape back as the value a caller is handed.
 func (s *suspensionJSON) asSuspension() Suspension {
-	return Suspension{StepID: s.StepID, ScatterIndex: s.ScatterIndex, Token: s.Token, Payload: s.Payload}
+	return Suspension{
+		StepID:       s.StepID,
+		ScatterIndex: s.ScatterIndex,
+		Token:        s.Token,
+		Payload:      s.Payload,
+		Iteration:    s.Iteration,
+	}
 }
 
 // wireSuspension renders a suspension in the wire shape a snapshot records it as.
@@ -39,6 +46,7 @@ func wireSuspension(suspension *Suspension) *suspensionJSON {
 		Token:        suspension.Token,
 		Payload:      suspension.Payload,
 		ScatterIndex: suspension.ScatterIndex,
+		Iteration:    suspension.Iteration,
 	}
 }
 
@@ -64,6 +72,40 @@ type stepState struct {
 	Jobs    []jobState     `json:"jobs,omitempty"`
 	Shape   []int          `json:"shape,omitempty"`   // Scatter output nesting shape.
 	Started bool           `json:"started,omitempty"` // True once inputs are resolved.
+	Loop    *loopState     `json:"loop,omitempty"`    // Set only for a loop step that admitted an iteration.
+}
+
+// loopState is a loop step's progress between iterations.
+type loopState struct {
+	Inputs    map[string]any `json:"inputs,omitempty"`    // Input object of iteration Iteration, after valueFrom.
+	Outputs   map[string]any `json:"outputs,omitempty"`   // Running aggregate of finished iterations.
+	Iteration int            `json:"iteration,omitempty"` // 1-based iteration in flight.
+	Done      bool           `json:"done,omitempty"`      // The condition turned false; the slot holds the aggregate.
+}
+
+// iteration is the iteration in flight, or 0 for a step with no loop record.
+func (s *loopState) iteration() int {
+	if s == nil {
+		return 0
+	}
+
+	return s.Iteration
+}
+
+// clone copies the loop's record and its per-port histories, sharing only the values in them.
+func (s *loopState) clone() *loopState {
+	if s == nil {
+		return nil
+	}
+
+	outputs := maps.Clone(s.Outputs)
+	for port, value := range outputs {
+		if history, ok := value.([]any); ok {
+			outputs[port] = slices.Clone(history)
+		}
+	}
+
+	return &loopState{Inputs: maps.Clone(s.Inputs), Outputs: outputs, Iteration: s.Iteration, Done: s.Done}
 }
 
 // runStateJSON is the JSON wire shape of [RunState].
@@ -119,7 +161,7 @@ func (s *RunState) UnmarshalJSON(data []byte) error {
 func (s *RunState) step(id string) *stepState {
 	recorded, found := s.steps[id]
 	if !found {
-		recorded = &stepState{Outputs: nil, Status: "", Error: "", Jobs: nil, Shape: nil, Started: false}
+		recorded = &stepState{Outputs: nil, Status: "", Error: "", Jobs: nil, Shape: nil, Started: false, Loop: nil}
 		s.steps[id] = recorded
 	}
 
@@ -135,6 +177,7 @@ func (s *RunState) clone() RunState {
 		copied.Outputs = maps.Clone(recorded.Outputs)
 		copied.Jobs = slices.Clone(recorded.Jobs)
 		copied.Shape = slices.Clone(recorded.Shape)
+		copied.Loop = recorded.Loop.clone()
 		steps[id] = &copied
 	}
 

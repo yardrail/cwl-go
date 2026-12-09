@@ -162,7 +162,7 @@ func (l *runLoop) suspended(resumed *ResumedStep) (*plannedStep, *jobState, erro
 	}
 
 	recorded := l.state.steps[resumed.StepID]
-	if recorded != nil {
+	if recorded != nil && resumed.Iteration == recorded.Loop.iteration() {
 		for index := range recorded.Jobs {
 			job := &recorded.Jobs[index]
 			if job.Status == StatusSuspended && slices.Equal(job.Index, resumed.ScatterIndex) {
@@ -171,7 +171,8 @@ func (l *runLoop) suspended(resumed *ResumedStep) (*plannedStep, *jobState, erro
 		}
 	}
 
-	return nil, nil, fmt.Errorf("%w: step %q at %v", ErrNoSuspension, resumed.StepID, resumed.ScatterIndex)
+	return nil, nil, fmt.Errorf("%w: step %q at %v, iteration %d",
+		ErrNoSuspension, resumed.StepID, resumed.ScatterIndex, resumed.Iteration)
 }
 
 // rehydrateSteps rebuilds run-time state from a snapshot so the loop can resume.
@@ -187,14 +188,23 @@ func (l *runLoop) rehydrateSteps() error {
 			return err
 		}
 
-		l.finishIfComplete(step, recorded)
+		l.settle(step, recorded)
 	}
 
 	return nil
 }
 
-// restart re-derives inputs for a started step unless all its invocations are terminal.
+// restart re-derives inputs for a started step unless all its invocations are terminal. A loop step is
+// rebuilt from its recorded iteration instead.
 func (l *runLoop) restart(step *plannedStep, recorded *stepState) error {
+	if step.loop != nil {
+		return l.restartLoop(step, recorded)
+	}
+
+	if recorded.Loop != nil {
+		return fmt.Errorf("%w: step %q is not a loop but the state records an iteration", ErrStateMismatch, step.id)
+	}
+
 	if !slices.ContainsFunc(recorded.Jobs, func(job jobState) bool { return !job.terminal() }) {
 		return nil
 	}

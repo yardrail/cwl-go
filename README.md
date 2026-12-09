@@ -18,6 +18,11 @@ vocabulary, so it can be imported by anything that needs to work with CWL.
   validated against that version's schema, then upgraded to v1.2 for execution
 - **Full execution engine** — scatter (all three methods), conditionals
   (`when:`), subworkflows, Docker containers, CWL expressions
+- **`cwltool:Loop` extension (opt-in)** — repeat a workflow step until
+  `loopWhen` is false, with `loop`, `loopSource`/`valueFrom` and
+  `outputMethod: last | all`, on CWL v1.2 documents. Enable with `-enable-ext`
+  on the CLIs or `cwlcore.WithLoopExtension()` in code. The CWL v1.3 `loop`
+  field is not supported yet.
 - **Suspension and resume** — durable workflow execution with serializable run
   state
 - **Standalone Schema Salad engine** — `pkg/salad` is CWL-agnostic and
@@ -52,6 +57,7 @@ cwl-run workflow.cwl job.json
 cwl-run -outdir results/ workflow.cwl job.json
 cwl-run -no-container tool.cwl          # skip Docker, run commands on the host
 cwl-run -no-compute-checksum tool.cwl   # outputs carry size, not a checksum read from the file
+cwl-run -enable-ext loop.cwl job.json   # accept the cwltool:Loop extension
 ```
 
 ### cwl-validate
@@ -62,6 +68,7 @@ version they declare. Useful in CI pipelines and editor integrations.
 ```sh
 cwl-validate tool.cwl workflow.cwl
 cwl-validate -strict tool.cwl           # promote advisory diagnostics to errors
+cwl-validate -enable-ext loop.cwl       # accept the cwltool:Loop extension
 ```
 
 `-strict` is recommended for CI — without it, typo'd field names are silently

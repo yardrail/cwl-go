@@ -176,7 +176,7 @@ func TestDriverRunsAMiniatureCorpus(t *testing.T) {
 		t.Fatalf("reading the fixture manifest: %v", err)
 	}
 
-	results := runSuite(t.Context(), root, entries)
+	results := runSuite(t.Context(), root, entries, runOptions{})
 
 	want := map[string]outcome{
 		"echo_writes_a_file":             outcomePass,
@@ -207,7 +207,7 @@ func TestDriverSurvivesAnEntryThatCannotStart(t *testing.T) {
 		Tags: []string{requiredTag},
 	}}
 
-	results := runSuite(t.Context(), t.TempDir(), entries)
+	results := runSuite(t.Context(), t.TempDir(), entries, runOptions{})
 
 	if len(results) != 1 || results[0].outcome != outcomeFail {
 		t.Fatalf("results = %+v, want one failure", results)
@@ -256,7 +256,7 @@ func TestRunEntryReportsAnUnallocatableOutputDirectory(t *testing.T) {
 
 	entry := &conf.Entry{ID: "unallocatable", Tool: "tests/echo.cwl"}
 
-	got := runEntry(t.Context(), "root-is-never-consulted", entry)
+	got := runEntry(t.Context(), "root-is-never-consulted", entry, runOptions{})
 	if got.outcome != outcomeFail {
 		t.Fatalf("outcome = %q, want %q", got.outcome, outcomeFail)
 	}

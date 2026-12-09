@@ -22,6 +22,13 @@ comparison. Every log line, warning and error goes to stderr.
 Flags:
   -outdir DIR  write the run's output files under DIR, which is created if it
                does not exist. The default is the process working directory
+  -enable-ext  accept the cwltool:Loop extension requirement on a workflow
+               step, in documents declaring CWL v1.2, as cwltool's flag of
+               the same name does
+  -max-loop-iterations N
+               fail a loop step whose loopWhen is still true after N
+               iterations. 0, the default, means 1000; a negative N means
+               no limit
   -no-compute-checksum
                do not read output files to compute their checksum; output
                File objects carry size but no checksum, as with cwltool's

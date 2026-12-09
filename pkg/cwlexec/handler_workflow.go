@@ -16,6 +16,9 @@ const SubworkflowTag = "cwlexec:subworkflow"
 // ErrSubworkflowStatus reports a nested run with an unexplainable outcome.
 var ErrSubworkflowStatus = errors.New("subworkflow ended with no usable outcome")
 
+// ErrSubworkflowPayload reports a [SubworkflowTag] payload that carries no nested run state.
+var ErrSubworkflowPayload = errors.New("subworkflow suspension payload records no run state")
+
 // ErrSubworkflowCycle reports a workflow that invokes itself, directly or transitively.
 var ErrSubworkflowCycle = errors.New("a workflow invokes itself as a subworkflow")
 
@@ -246,6 +249,10 @@ func DecodeSubworkflowSuspension(payload []byte) (SubworkflowSuspension, error) 
 	var wire subworkflowPayload
 
 	err := json.Unmarshal(payload, &wire)
+	if err == nil && wire.State == nil {
+		err = ErrSubworkflowPayload
+	}
+
 	if err != nil {
 		return SubworkflowSuspension{}, fmt.Errorf("cwlexec: decoding a subworkflow suspension: %w", err)
 	}

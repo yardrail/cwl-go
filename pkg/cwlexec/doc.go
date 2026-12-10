@@ -14,8 +14,14 @@
 // A loop with no entries runs as a step conditional on loopWhen, as in cwltool: once, or skipped.
 // The run process's defaults fill null inputs only in the copy handed to an iteration's invocation;
 // loopWhen and loop valueFrom see the nulls. Iterations run one at a time, and a failing iteration fails
-// the step. [Config.MaxLoopIterations]
-// caps the iteration count; a loop that reaches it fails with [ErrLoopLimit].
+// the step. [Config.MaxLoopIterations] caps the iteration count; a loop that reaches it fails with
+// [ErrLoopLimit].
+//
+// Two differences from cwltool are deliberate. A loop entry must name an input in the step's in list
+// ([cwlcore.CheckStepLoop]); cwltool also accepts an entry for a run-process input the step does not
+// list. And a step input's loadContents and loadListing apply to every iteration's value, as they do to
+// the first; cwltool applies them to the first iteration only, so a document whose loopWhen reads
+// inputs.f.contents on a later iteration runs here and fails there.
 //
 // Each iteration is its own invocation, identified by [StepCall.StepID], [StepCall.ScatterIndex] and
 // [StepCall.Iteration] (1-based; 0 for every step that is not a loop), and dispatched through the same

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // valueFromRule builds a loop entry that computes its value, reading sources as self.
@@ -125,6 +126,13 @@ func nextLoopInputsSourceCases() []nextLoopInputsCase {
 		{
 			name: "default ignored when source has a value", rules: []cwlcore.LoopInput{defaultRule(inN, 5, portA)},
 			previous: object(inN, int64(1)), outputs: object(portA, int64(9)), want: object(inN, int64(9)),
+		},
+		{
+			name:     "null default only",
+			rules:    []cwlcore.LoopInput{{ID: inN, Default: salad.NewNullNode(salad.SourceLine{})}},
+			previous: object(inN, int64(1)),
+			outputs:  object(),
+			want:     object(inN, nil),
 		},
 		{
 			name: "default only", rules: []cwlcore.LoopInput{defaultRule(inN, 5)},

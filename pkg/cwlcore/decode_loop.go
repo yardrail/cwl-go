@@ -78,7 +78,7 @@ func (d *decoder) loopInput(node salad.Node) LoopInput {
 	m := d.mapping(node, "a cwltool:Loop loop entry")
 
 	return LoopInput{
-		Default:   fieldNode(m, keyDefault),
+		Default:   presentNode(m, keyDefault),
 		ID:        d.text(m, keyID),
 		ValueFrom: d.expression(m, keyValueFrom),
 		LinkMerge: LinkMergeMethod(shortName(d.text(m, keyLinkMerge))),
@@ -106,4 +106,18 @@ func (d *decoder) misplacedLoop(m *salad.MapNode, class, where string) {
 	if d.loop && class == ClassLoop {
 		d.failLoop(m.Loc(), "it is valid only under the requirements of a workflow step, not "+where)
 	}
+}
+
+// presentNode returns the value bound to key, keeping an explicit null; nil only when the key is absent.
+func presentNode(m *salad.MapNode, key string) salad.Node {
+	if m == nil {
+		return nil
+	}
+
+	value, ok := m.Get(key)
+	if !ok {
+		return nil
+	}
+
+	return value
 }

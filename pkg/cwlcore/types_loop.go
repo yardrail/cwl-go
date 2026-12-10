@@ -37,7 +37,9 @@ type StepLoop struct {
 
 // LoopInput says how one step input is set for the next iteration.
 type LoopInput struct {
-	// Default replaces a null loopSource value, or stands alone without one.
+	// Default replaces a null loopSource value, or stands alone without one. An explicit null is kept as a
+	// null node, so an entry whose only field is default: null sets its input to null, as in cwltool; nil
+	// means the entry declares no default.
 	Default salad.Node
 	// ID is the resolved id of an entry of the step's `in`.
 	ID string
@@ -69,7 +71,8 @@ func CheckStepLoop(step *WorkflowStep) error {
 	case len(step.Scatter) > 0:
 		return loopError(step, "the step also declares scatter, which a loop cannot combine with")
 	case !knownOutputMethod(loop.OutputMethod):
-		return loopError(step, fmt.Sprintf("outputMethod %q is not one of last or all", loop.OutputMethod))
+		return loopError(step, fmt.Sprintf("outputMethod %q is not one of %s or %s",
+			loop.OutputMethod, LoopLastIteration, LoopAllIterations))
 	}
 
 	return checkLoopInputs(step)
@@ -110,7 +113,7 @@ func checkLoopInput(step *WorkflowStep, entry *LoopInput, ins, outs, seen map[st
 		return loopError(step, fmt.Sprintf("loop entry %q names no input of the step", entry.ID))
 	case seen[entry.ID]:
 		return loopError(step, fmt.Sprintf("input %q has more than one loop entry", entry.ID))
-	case len(entry.Source) == 0 && entry.ValueFrom == "" && (entry.Default == nil || salad.IsNull(entry.Default)):
+	case len(entry.Source) == 0 && entry.ValueFrom == "" && entry.Default == nil:
 		return loopError(step, fmt.Sprintf("loop entry %q has no loopSource, valueFrom or default", entry.ID))
 	}
 

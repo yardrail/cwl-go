@@ -208,7 +208,7 @@ func (l *runLoop) advanceLoop(step *plannedStep, recorded *stepState) error {
 	state.Outputs = foldLoopOutputs(step, state.Outputs, outputs)
 
 	if !admitted {
-		slot.Status, slot.Outputs = StatusSuccess, state.Outputs
+		slot.Status, slot.Outputs = StatusSuccess, publishedAggregate(state.Outputs)
 		state.Inputs, state.Outputs, state.Done = nil, nil, true
 
 		return nil
@@ -379,8 +379,9 @@ func foldLoopOutputs(step *plannedStep, aggregate, outputs map[string]any) map[s
 	return outputs
 }
 
-// appendIteration appends each port's value to that port's history. A history is never appended to in
-// place, so two runs resumed from one snapshot cannot write into a shared backing array.
+// appendIteration appends each port's value to that port's history, in place, so an iteration costs
+// amortised O(1) per port. The live histories belong to this run alone: every snapshot and every resume
+// copies them ([loopState.clone]), and they are clipped when they are published ([publishedAggregate]).
 func appendIteration(ports []string, aggregate, outputs map[string]any) map[string]any {
 	folded := make(map[string]any, len(ports))
 
@@ -390,10 +391,22 @@ func appendIteration(ports []string, aggregate, outputs map[string]any) map[stri
 			history = make([]any, 0, 1)
 		}
 
-		folded[port] = append(slices.Clip(history), outputs[port])
+		folded[port] = append(history, outputs[port])
 	}
 
 	return folded
+}
+
+// publishedAggregate returns a finished loop's aggregate as the step publishes it: each history clipped
+// to its length, so nothing that reads the step's outputs can append into the loop's spare capacity.
+func publishedAggregate(aggregate map[string]any) map[string]any {
+	for port, value := range aggregate {
+		if history, ok := value.([]any); ok {
+			aggregate[port] = slices.Clip(history)
+		}
+	}
+
+	return aggregate
 }
 
 // emptyLoopOutputs is what a loop that never ran publishes: null per port, or [] per port.

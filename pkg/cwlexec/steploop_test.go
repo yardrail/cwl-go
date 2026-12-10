@@ -244,20 +244,65 @@ func TestFoldLoopOutputs(t *testing.T) {
 	}
 }
 
-func TestFoldLoopOutputsNeverAppendsInPlace(t *testing.T) {
+func TestFoldLoopOutputsAppendsInPlace(t *testing.T) {
 	t.Parallel()
 
 	step := &plannedStep{out: []string{portA}, loop: &plannedLoop{method: cwlcore.LoopAllIterations}}
 
 	history := make([]any, 1, 4)
 	history[0] = "earlier"
-	aggregate := object(portA, history)
 
-	left := foldLoopOutputs(step, aggregate, object(portA, "left"))
-	right := foldLoopOutputs(step, aggregate, object(portA, "right"))
+	folded := foldLoopOutputs(step, object(portA, history), object(portA, "later"))
+	assertDeepEqual(t, "folded", folded, object(portA, list("earlier", "later")))
 
-	assertDeepEqual(t, "left", left, object(portA, list("earlier", "left")))
-	assertDeepEqual(t, "right", right, object(portA, list("earlier", "right")))
+	// Amortised: a history with room is extended where it is, not copied every iteration.
+	grown, ok := folded[portA].([]any)
+	if !ok || &grown[0] != &history[0] {
+		t.Error("the history was copied instead of appended to")
+	}
+}
+
+func TestLoopResumesFromOneSnapshotIndependently(t *testing.T) {
+	t.Parallel()
+
+	runner, suspended := suspendedLoopRun(
+		t,
+		&callLog{},
+		suspendAt(3),
+		countLoop(whenBelow4, cwlcore.LoopAllIterations),
+		3,
+	)
+
+	finals := make([]any, 0, 2)
+
+	for _, value := range []int64{4, 40} {
+		result, err := runner.Resume(t.Context(), suspended.State, []ResumedStep{resumeAt(3, value)})
+		if err != nil {
+			t.Fatalf("Resume with a = %d: %v", value, err)
+		}
+
+		finals = append(finals, result.Outputs[portFinal])
+	}
+
+	assertDeepEqual(t, "finals", finals, list(
+		list(int64(2), int64(3), int64(4)), list(int64(2), int64(3), int64(40)),
+	))
+}
+
+func TestLoopPublishesAClippedAggregate(t *testing.T) {
+	t.Parallel()
+
+	result, err := runLoopFixture(t, loopSpec(countLoop(whenBelow10, cwlcore.LoopAllIterations)),
+		logged(&callLog{}, countUp), nil, object(inN, int64(1)))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	published, ok := result.Outputs[portFinal].([]any)
+	if !ok || cap(published) != len(published) {
+		t.Fatalf("published %T with len %d, cap %d; want an array with no spare capacity",
+			result.Outputs[portFinal], len(published), cap(published))
+	}
 }
 
 func TestEmptyLoopOutputs(t *testing.T) {

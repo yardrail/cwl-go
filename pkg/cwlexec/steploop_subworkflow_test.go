@@ -155,3 +155,38 @@ func leafInputs(log *callLog) []any {
 
 	return seen
 }
+
+// TestNestedLoopLimitComesFromTheContext pins where a nested run's Config, MaxLoopIterations included,
+// comes from: the config the run's context carries (see WithSubworkflows), not the outer runner's own.
+func TestNestedLoopLimitComesFromTheContext(t *testing.T) {
+	t.Parallel()
+
+	sub := subWorkflow(subURI, nil)
+	sub.Steps[0].Loop = whileLoop(whenAlways, "", cwlcore.LoopInput{
+		ID:     subURI + "/" + subStep + "/" + subIn,
+		Source: []string{subURI + "/" + subStep + "/" + portA},
+	})
+
+	cases := []struct {
+		carried   *Config
+		name      string
+		wantCalls int
+	}{
+		{name: "context carries no config", carried: nil, wantCalls: DefaultMaxLoopIterations},
+		{name: "context carries the runner's config", carried: &Config{MaxLoopIterations: 3}, wantCalls: 3},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := &callLog{}
+			registry := logged(log, leafCountUp)
+			outer := mustRunner(t, outerSpec(sub, nil), registry, &Config{MaxLoopIterations: 3})
+
+			_, err := outer.Run(WithSubworkflows(t.Context(), registry, tc.carried), object(subIn, int64(1)))
+			assertErrorIs(t, "Run", err, ErrLoopLimit)
+			assertInt(t, "leaf calls", len(log.of(subStep)), tc.wantCalls)
+		})
+	}
+}

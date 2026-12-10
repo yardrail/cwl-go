@@ -71,7 +71,10 @@ type Config struct {
 	// work (loop.Pending() returns nil and loop.InFlight() == 0) or on error.
 	ExecuteFunc func(loop *DispatchLoop) error
 	// MaxLoopIterations caps how many iterations one loop step may run before it fails with [ErrLoopLimit].
-	// Zero means [DefaultMaxLoopIterations]; negative means no cap. Subworkflows inherit it.
+	// Zero means [DefaultMaxLoopIterations]; negative means no cap. It applies to the runner's own steps.
+	// A nested run (a subworkflow, at any depth) takes its Config from the run's context, not from this
+	// runner: it gets this cap only when the context was built with [WithSubworkflows] and this Config,
+	// and [DefaultMaxLoopIterations] when the context carries no Config.
 	MaxLoopIterations int
 }
 

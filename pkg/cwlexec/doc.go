@@ -11,7 +11,10 @@
 // then through its valueFrom, which sees the previous iteration's inputs. Inputs without an entry keep
 // their value. A loop whose condition is false before the first iteration is skipped, publishing null
 // per output ([cwlcore.LoopLastIteration]) or an empty array per output ([cwlcore.LoopAllIterations]).
-// Iterations run one at a time, and a failing iteration fails the step. [Config.MaxLoopIterations]
+// A loop with no entries runs as a step conditional on loopWhen, as in cwltool: once, or skipped.
+// The run process's defaults fill null inputs only in the copy handed to an iteration's invocation;
+// loopWhen and loop valueFrom see the nulls. Iterations run one at a time, and a failing iteration fails
+// the step. [Config.MaxLoopIterations]
 // caps the iteration count; a loop that reaches it fails with [ErrLoopLimit].
 //
 // Each iteration is its own invocation, identified by [StepCall.StepID], [StepCall.ScatterIndex] and

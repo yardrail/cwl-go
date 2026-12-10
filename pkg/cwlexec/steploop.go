@@ -40,6 +40,20 @@ type loopRule struct {
 	wiring    sink // Sources are the step's own out ports
 }
 
+// planStepLoop attaches a step's loop rule to the planned step. A loop with no entries can change nothing
+// between iterations, so, as in cwltool, it runs as a step conditional on its loopWhen: once when the
+// condition holds, publishing that run's outputs whatever its outputMethod, and skipped otherwise.
+func planStepLoop(ctx context.Context, planned *plannedStep, loop *cwlcore.StepLoop) {
+	switch {
+	case loop == nil:
+		return
+	case len(loop.Inputs) == 0:
+		planned.when = string(loop.When)
+	default:
+		planned.loop = planLoop(ctx, planned, loop)
+	}
+}
+
 // planLoop resolves a step's loop rule. The entries' defaults are materialized against the workflow
 // document, as step defaults are.
 func planLoop(ctx context.Context, planned *plannedStep, loop *cwlcore.StepLoop) *plannedLoop {

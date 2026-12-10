@@ -58,9 +58,7 @@ func planStep(
 	planned.defaults = declaredDefaults(decls)
 	planned.pending = newPendingValues(ctx, sc, planned, decls, cfg.OutputResolver, cfg.checksums())
 
-	if step.Loop != nil {
-		planned.loop = planLoop(ctx, planned, step.Loop)
-	}
+	planStepLoop(ctx, planned, step.Loop)
 
 	err = checkStepFeatures(planned, stepScope)
 	if err == nil {

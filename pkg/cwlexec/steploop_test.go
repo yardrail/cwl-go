@@ -320,3 +320,65 @@ func TestConfigLoopLimit(t *testing.T) {
 		}
 	}
 }
+
+// withRunDefault gives the run process of the loop fixture's iter step a default of value for n.
+func withRunDefault(spec *wfSpec, value any) *wfSpec {
+	run := newOperation(wfID(stepIter)+"/run", []string{inN, inK}, spec.steps[0].out, nil)
+	run.Inputs[0].Default = mustNode(value)
+	spec.steps[0].run = run
+
+	return spec
+}
+
+func TestNextLoopInputsKeepsANullOverARunDefault(t *testing.T) {
+	t.Parallel()
+
+	spec := withRunDefault(loopSpec(whileLoop(whenAlways, "", sourceRule(inN, portA))), int64(99))
+	step := mustRunner(t, spec, NewRegistry(), nil).plan.byID[stepIter]
+
+	got, err := nextLoopInputs(step, object(inN, int64(1)), object(portA, nil))
+	if err != nil {
+		t.Fatalf("nextLoopInputs: %v", err)
+	}
+
+	// loopWhen and the next round of loop valueFrom must see the null; only the invocation gets the default.
+	assertDeepEqual(t, "next inputs", got, object(inN, nil))
+}
+
+func TestLoopInvocationGetsTheRunDefaultButTheLoopKeepsTheNull(t *testing.T) {
+	t.Parallel()
+
+	spec := withRunDefault(loopSpec(whileLoop("$(inputs.k < 3)", "",
+		sourceRule(inN, portA), valueFromRule(inK, "$(inputs.k + 1)"))), int64(99))
+	log := &callLog{}
+
+	result, err := runLoopFixture(t, spec, logged(log, func(_ *callLog, _ *StepCall) (Result, error) {
+		return Success(object(portA, nil))
+	}), nil, object(inN, int64(1), inK, int64(1)))
+	if err != nil || result.Status != StatusSuccess {
+		t.Fatalf("Run = %+v, %v", result, err)
+	}
+
+	assertDeepEqual(t, "n per iteration", inputsSeen(log, inN), list(int64(1), int64(99)))
+}
+
+func TestLoopUntilNullStopsAtTheNull(t *testing.T) {
+	t.Parallel()
+
+	spec := withRunDefault(loopSpec(whileLoop("$(inputs.n !== null)", cwlcore.LoopAllIterations,
+		sourceRule(inN, portA))), int64(99))
+	log := &callLog{}
+
+	result, err := runLoopFixture(t, spec, logged(log, func(_ *callLog, call *StepCall) (Result, error) {
+		if intOf(call.Inputs[inN]) == 1 {
+			return Success(object(portA, int64(2)))
+		}
+
+		return Success(object(portA, nil))
+	}), &Config{MaxLoopIterations: 6}, object(inN, int64(1)))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	assertDeepEqual(t, "outputs", result.Outputs, object(portFinal, list(int64(2), nil)))
+}

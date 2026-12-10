@@ -205,10 +205,17 @@ func (l *runLoop) advanceLoop(step *plannedStep, recorded *stepState) error {
 			ErrLoopLimit, step.id, state.Iteration)
 	}
 
+	invocation, err := invocationInputs(step, next)
+	if err != nil {
+		return err
+	}
+
 	state.Iteration++
 	state.Inputs = next
 	*slot = jobState{Outputs: nil, Suspension: nil, Status: "", Error: "", Index: nil}
-	l.jobs[step.id] = []runJob{{inputs: next, index: nil, err: nil, iteration: state.Iteration, dispatched: false}}
+	l.jobs[step.id] = []runJob{{
+		inputs: invocation, index: nil, err: nil, iteration: state.Iteration, dispatched: false,
+	}}
 
 	return nil
 }
@@ -219,8 +226,13 @@ func (l *runLoop) restartLoop(step *plannedStep, recorded *stepState) error {
 		return fmt.Errorf("%w: step %q is a loop but the state records no iteration", ErrStateMismatch, step.id)
 	}
 
+	invocation, err := invocationInputs(step, recorded.Loop.Inputs)
+	if err != nil {
+		return err
+	}
+
 	l.jobs[step.id] = []runJob{{
-		inputs: recorded.Loop.Inputs, index: nil, err: nil, iteration: recorded.Loop.Iteration, dispatched: false,
+		inputs: invocation, index: nil, err: nil, iteration: recorded.Loop.Iteration, dispatched: false,
 	}}
 
 	return nil
@@ -238,7 +250,7 @@ func evalLoopWhen(step *plannedStep, inputs map[string]any, iteration int) (bool
 
 // nextLoopInputs builds the input object for the iteration after the one that ran with previous and
 // produced outputs. Inputs without a loop rule carry over; every rule sees previous, not its siblings'
-// new values.
+// new values. The run process's defaults are not applied here; see [invocationInputs].
 func nextLoopInputs(step *plannedStep, previous, outputs map[string]any) (map[string]any, error) {
 	next := maps.Clone(previous)
 	if next == nil {
@@ -267,14 +279,26 @@ func nextLoopInputs(step *plannedStep, previous, outputs map[string]any) (map[st
 		next[rule.name] = value
 	}
 
-	err := step.pending.fillProcessDefaults(next)
+	NormalizeValuePaths(next)
+
+	return next, nil
+}
+
+// invocationInputs is the input object handed to an iteration's invocation: the loop's object with the
+// run process's defaults filled in for null or missing inputs. The loop's own object keeps the nulls, so
+// loopWhen and loop valueFrom see them, as in cwltool.
+func invocationInputs(step *plannedStep, inputs map[string]any) (map[string]any, error) {
+	filled := maps.Clone(inputs)
+	if filled == nil {
+		filled = make(map[string]any, len(step.pending.runDefaults))
+	}
+
+	err := step.pending.fillProcessDefaults(filled)
 	if err != nil {
 		return nil, fmt.Errorf("step %q: %w", step.id, err)
 	}
 
-	NormalizeValuePaths(next)
-
-	return next, nil
+	return filled, nil
 }
 
 // sourced resolves a rule's loopSource: merge, pick, default, then the input's load reads.

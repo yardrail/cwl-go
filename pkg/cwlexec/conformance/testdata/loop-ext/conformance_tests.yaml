@@ -168,3 +168,9 @@
   job: local-null-token-job.yml
   output: {pages: [second, null]}
   tags: [loop]
+- id: local_empty_loop_runs_once
+  doc: A loop with no loop entries runs once, like a step conditional on loopWhen
+  tool: local-empty-loop.cwl
+  job: single-var-loop-job.yml
+  output: {o1: 2}
+  tags: [loop]

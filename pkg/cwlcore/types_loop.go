@@ -30,7 +30,8 @@ type StepLoop struct {
 	When Expression
 	// OutputMethod is what the step publishes; empty means [LoopLastIteration].
 	OutputMethod LoopOutputMethod
-	// Inputs are the rules that set step inputs for the next iteration.
+	// Inputs are the rules that set step inputs for the next iteration. With none, nothing can change
+	// between iterations, and the engine runs the step once when When holds, as cwltool does.
 	Inputs []LoopInput
 }
 

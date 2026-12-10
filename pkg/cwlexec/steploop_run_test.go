@@ -28,7 +28,9 @@ type loopRunCase struct {
 func TestLoopRuns(t *testing.T) {
 	t.Parallel()
 
-	cases := slices.Concat(loopRunCountCases(), loopRunRuleCases(), loopRunLimitCases(), loopRunErrorCases())
+	cases := slices.Concat(
+		loopRunCountCases(), loopRunRuleCases(), loopRunLimitCases(), loopRunErrorCases(), loopRunEmptyCases(),
+	)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,6 +139,28 @@ func loopRunCountCases() []loopRunCase {
 			name: "under MaxParallel 1 beside another step", spec: withSibling(countLoop(whenBelow4, "")),
 			cfg: &Config{MaxParallel: 1}, handler: siblingOrCountUp,
 			wantOutputs: object(portFinal, int64(4), portSeen, valueTwo), wantCalls: 3,
+		},
+	}
+}
+
+// loopRunEmptyCases are loops with no loop entries, which run like a step conditional on loopWhen, as in cwltool.
+func loopRunEmptyCases() []loopRunCase {
+	spec := func(when string, method cwlcore.LoopOutputMethod) func() *wfSpec {
+		return func() *wfSpec { return loopSpec(whileLoop(when, method)) }
+	}
+
+	return []loopRunCase{
+		{
+			name: "empty loop runs once, last", spec: spec(whenBelow10, cwlcore.LoopLastIteration),
+			wantOutputs: object(portFinal, int64(2)), wantCalls: 1,
+		},
+		{
+			name: "empty loop runs once, all", spec: spec(whenBelow10, cwlcore.LoopAllIterations),
+			wantOutputs: object(portFinal, int64(2)), wantCalls: 1,
+		},
+		{
+			name: "empty loop false at start", spec: spec("$(inputs.n < 1)", cwlcore.LoopAllIterations),
+			wantOutputs: object(portFinal, nil), wantCalls: 0,
 		},
 	}
 }

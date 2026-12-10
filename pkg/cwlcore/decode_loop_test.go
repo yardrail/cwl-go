@@ -2,6 +2,8 @@ package cwlcore
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -516,7 +518,8 @@ func TestLoopExtensionSchemaMergesWithOthers(t *testing.T) {
 
 	doc := &loopDoc{stepReqs: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
 
-	process, err := Load(t.Context(), doc.render(), loopBase, WithPremergedSchema(merged), Strict(true))
+	process, err := Load(t.Context(), doc.render(), loopBase,
+		WithPremergedSchema(merged), WithLoopExtension(), Strict(true))
 	if err != nil {
 		t.Fatalf("Load with the premerged schema: %v", err)
 	}
@@ -556,5 +559,141 @@ func TestLoopSchemaIsVendoredWithItsLicense(t *testing.T) {
 		if err != nil || len(data) == 0 {
 			t.Errorf("embedded %s: %d bytes, %v", name, len(data), err)
 		}
+	}
+}
+
+func TestLoopHintsLoadWithoutTheExtension(t *testing.T) {
+	t.Parallel()
+
+	stepHint := &loopDoc{stepHints: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
+	toolHint := &loopDoc{}
+	src := strings.Replace(string(toolHint.render()), "      class: ExpressionTool\n",
+		"      class: ExpressionTool\n      hints:\n"+loopReq("        ", lineLoopWhen, "loop: []"), 1)
+
+	for name, doc := range map[string][]byte{"step hint": stepHint.render(), "tool hint": []byte(src)} {
+		assertLoadsWithoutLifting(t, name, doc)
+	}
+
+	process, err := Load(t.Context(), stepHint.render(), loopBase)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	hints := loopStepOf(t, process).Hints
+	if len(hints) != 1 {
+		t.Fatalf("hints = %#v, want the Loop kept", hints)
+	}
+
+	if raw, ok := hints[0].(*RawHint); !ok || raw.ClassIRI != ClassLoop {
+		t.Errorf("hint = %#v, want a RawHint of %s", hints[0], ClassLoop)
+	}
+}
+
+// assertLoadsWithoutLifting loads doc without the extension, strict and not, and checks nothing was lifted.
+func assertLoadsWithoutLifting(t *testing.T, name string, doc []byte) {
+	t.Helper()
+
+	for _, strict := range []bool{false, true} {
+		process, err := Load(t.Context(), doc, loopBase, Strict(strict))
+		if err != nil {
+			t.Fatalf("%s, strict %v: Load without the extension: %v", name, strict, err)
+		}
+
+		if step := loopStepOf(t, process); step.Loop != nil {
+			t.Errorf("%s: a loop was lifted without the extension", name)
+		}
+	}
+}
+
+func TestLoopIsLiftedOnlyWhenTheExtensionIsEnabled(t *testing.T) {
+	t.Parallel()
+
+	loop, err := LoopExtensionSchema()
+	if err != nil {
+		t.Fatalf("LoopExtensionSchema: %v", err)
+	}
+
+	merged, err := MergeExtensionSchemas([]*salad.LoadedSchema{loop})
+	if err != nil {
+		t.Fatalf("MergeExtensionSchemas: %v", err)
+	}
+
+	doc := &loopDoc{stepReqs: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
+
+	// A host schema that already accepts the class does not opt the load in.
+	process, err := Load(t.Context(), doc.render(), loopBase, WithPremergedSchema(merged), Strict(true))
+	if err != nil {
+		t.Fatalf("Load with a host schema: %v", err)
+	}
+
+	step := loopStepOf(t, process)
+	if step.Loop != nil || len(step.Requirements) != 1 || step.Requirements[0].Class() != ClassLoop {
+		t.Fatalf("Loop = %+v, Requirements = %#v; want the requirement left in place", step.Loop, step.Requirements)
+	}
+
+	process, err = Load(t.Context(), doc.render(), loopBase,
+		WithPremergedSchema(merged), WithLoopExtension(), Strict(true))
+	if err != nil {
+		t.Fatalf("Load with a host schema and the extension: %v", err)
+	}
+
+	if loopStepOf(t, process).Loop == nil {
+		t.Fatal("the extension was enabled but the loop was not lifted")
+	}
+}
+
+func TestLoopInAnExternalRunIsLifted(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	child := `cwlVersion: v1.2
+class: Workflow
+$namespaces: {cwltool: "http://commonwl.org/cwltool#"}
+inputs: {i1: int}
+outputs: {o1: {type: int, outputSource: iter/o1}}
+steps:
+  iter:
+    in: {i1: i1}
+    out: [o1]
+    requirements:
+` + stepLoopReq(lineLoopWhen, lineLoopI1O1) + `    run:
+      class: ExpressionTool
+      inputs: {i1: int}
+      outputs: {o1: int}
+      expression: "$({'o1': inputs.i1 + 1})"
+`
+	parent := `cwlVersion: v1.2
+class: Workflow
+requirements: {SubworkflowFeatureRequirement: {}}
+inputs: {i1: int}
+outputs: {o1: {type: int, outputSource: outer/o1}}
+steps:
+  outer:
+    run: child.cwl
+    in: {i1: i1}
+    out: [o1]
+`
+
+	writeFixture(t, filepath.Join(dir, "child.cwl"), child)
+	writeFixture(t, filepath.Join(dir, "parent.cwl"), parent)
+
+	process, err := LoadFile(t.Context(), filepath.Join(dir, "parent.cwl"), WithLoopExtension(), Strict(true))
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+
+	inner, ok := loopStepOf(t, process).Run.Process.(*Workflow)
+	if !ok || len(inner.Steps) != 1 || inner.Steps[0].Loop == nil {
+		t.Fatalf("the external run's loop was not lifted: %#v", loopStepOf(t, process).Run.Process)
+	}
+}
+
+// writeFixture writes a test document.
+func writeFixture(t *testing.T, path, content string) {
+	t.Helper()
+
+	err := os.WriteFile(path, []byte(content), 0o600)
+	if err != nil {
+		t.Fatalf("writing %s: %v", path, err)
 	}
 }

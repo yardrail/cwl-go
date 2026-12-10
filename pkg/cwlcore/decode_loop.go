@@ -21,6 +21,10 @@ const (
 // stepRequirements decodes a step's requirements, lifting a cwltool:Loop out of them. It returns the
 // remaining requirements, the loop (nil without one) and the loop's node, for error locations.
 func (d *decoder) stepRequirements(m *salad.MapNode) ([]ProcessRequirement, *StepLoop, salad.Node) {
+	if !d.loop {
+		return d.requirements(m, keyRequirements), nil, nil
+	}
+
 	items := d.listItems(m, keyRequirements, keyClass, "")
 	if items == nil {
 		return nil, nil, nil
@@ -96,9 +100,10 @@ func (d *decoder) failLoop(loc salad.SourceLine, reason string) {
 	d.failCause(loc, fmt.Errorf("%w: %s", ErrInvalidLoop, reason))
 }
 
-// misplacedLoop records a cwltool:Loop anywhere but a workflow step's requirements.
+// misplacedLoop records a cwltool:Loop anywhere but a workflow step's requirements, when the load enabled
+// the extension. Without it the class is an ordinary unknown hint or requirement, as in any other load.
 func (d *decoder) misplacedLoop(m *salad.MapNode, class, where string) {
-	if class == ClassLoop {
+	if d.loop && class == ClassLoop {
 		d.failLoop(m.Loc(), "it is valid only under the requirements of a workflow step, not "+where)
 	}
 }

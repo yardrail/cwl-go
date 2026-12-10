@@ -48,15 +48,28 @@ func WithPremergedSchema(merged *salad.LoadedSchema) LoadOption {
 	}
 }
 
-// WithLoopExtension accepts the cwltool:Loop extension requirement on documents declaring CWL v1.2.
+// WithLoopExtension enables the cwltool:Loop extension requirement on documents declaring CWL v1.2.
 // Documents declaring an earlier version are validated without it, so a loop in one is still an error.
-// A loop is lifted off its step into [WorkflowStep.Loop] and checked with [CheckStepLoop].
-// It has no effect together with [WithPremergedSchema]; merge [LoopExtensionSchema] into that schema
-// instead.
+// A loop is lifted off its step into [WorkflowStep.Loop] and checked with [CheckStepLoop], and a Loop
+// anywhere else (under hints, or in a process's requirements) is rejected.
+//
+// Without this option a load treats the class like any other: a hint is kept as a [RawHint], and a
+// requirement fails validation unless a host-supplied schema describes it, in which case it is kept as a
+// [RawRequirement]. With [WithPremergedSchema] the option does not change the schema; merge
+// [LoopExtensionSchema] into it, and pass this option to enable the loop semantics.
 func WithLoopExtension() LoadOption {
 	return func(c *loadConfig) {
 		c.loop = true
 	}
+}
+
+// decoderOptions renders the load's settings as the options its decoder runs with. A nil config has none.
+func (c *loadConfig) decoderOptions() []decoderOption {
+	if c == nil || !c.loop {
+		return nil
+	}
+
+	return []decoderOption{withLoop()}
 }
 
 func buildLoadConfig(opts []LoadOption) *loadConfig {

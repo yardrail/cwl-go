@@ -12,3 +12,6 @@ cwltool drives these documents from pytest functions
 outputs, into cwltest's manifest format so the in-process driver can run them
 (`TestInProcessLoopExtension`). The manifest is original to this repository;
 comments in it record where it departs from the pytest functions and why.
+
+Documents named `local-*` are not from cwltool; they are original to this
+repository and added to cover behaviour cwltool's suite does not.

@@ -161,7 +161,9 @@
   should_fail: true
   tags: [loop]
 # Local additions, not from cwltool's test suite; their documents are named
-# local-*. Expected outputs were produced by cwltool 3.3.20261106131234.
+# local-*. local_loop_until_null and a last variant of local_empty_loop_runs_once
+# were run through cwltool 3.3.20261106131234, which produced these outputs;
+# local_loop_no_iteration_optional is the entry above with an optional output.
 - id: local_loop_until_null
   doc: A loop variable that becomes null stops the loop, though the tool declares a default for it
   tool: local-null-token-loop.cwl
@@ -173,4 +175,10 @@
   tool: local-empty-loop.cwl
   job: single-var-loop-job.yml
   output: {o1: 2}
+  tags: [loop]
+- id: local_loop_no_iteration_optional
+  doc: A last loop whose loopWhen is false before the first iteration publishes null
+  tool: local-no-iteration-optional.cwl
+  job: single-var-loop-job.yml
+  output: {o1: null}
   tags: [loop]

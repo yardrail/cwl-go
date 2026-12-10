@@ -330,21 +330,20 @@ func outFileURI(local string) string {
 }
 
 // outDirname returns the directory component of a path, or "" if no path.
+// outDirname returns the directory of a path or remote URI.
 func outDirname(local string) string {
-	if local == "" {
-		return ""
-	}
-
-	return filepath.Dir(local)
+	return cwlcore.PathDirname(local)
 }
 
-// outAbsolutize resolves a relative path against base.
+// outAbsolutize resolves a relative path against base, a directory path or
+// remote URI. local is always a path: a relative name such as "a:b.txt"
+// parses as a URI with scheme "a", so it must not be tested for one.
 func outAbsolutize(local, base string) string {
 	if filepath.IsAbs(local) {
 		return filepath.Clean(local)
 	}
 
-	return filepath.Join(base, local)
+	return cwlcore.PathJoin(base, local)
 }
 
 // outNumber converts numeric types to int64.

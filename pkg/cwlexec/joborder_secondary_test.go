@@ -618,3 +618,50 @@ func TestDiscoverySkipsATypedNilFile(t *testing.T) {
 		t.Errorf("joDiscoverSecondaryFiles = %v, want a typed nil to be skipped", err)
 	}
 }
+
+// A secondaryFiles pattern on a primary with a remote path resolves to a
+// well-formed URI beside it, not "s3:/bucket/...".
+func TestJoCandidateRefRemotePrimary(t *testing.T) {
+	t.Parallel()
+
+	primary := &cwlcore.File{}
+	primary.SetPath("s3://bucket/a/x.txt")
+
+	ref, err := joCandidateRef("x.txt.idx", primary, "inputs.ref")
+	if err != nil {
+		t.Fatalf("joCandidateRef: %v", err)
+	}
+
+	if want := "s3://bucket/a/x.txt.idx"; ref.local != want {
+		t.Errorf("local = %q, want %q", ref.local, want)
+	}
+
+	if want := "x.txt.idx"; ref.name != want {
+		t.Errorf("name = %q, want %q", ref.name, want)
+	}
+}
+
+func TestOutAbsolutizeRemote(t *testing.T) {
+	t.Parallel()
+
+	const remoteBase = "s3://bucket/a"
+
+	tests := []struct {
+		local string
+		base  string
+		want  string
+	}{
+		{local: "x.idx", base: pmWork, want: pmWork + "/x.idx"},
+		{local: "/abs/x.idx", base: remoteBase, want: "/abs/x.idx"},
+		{local: "x.idx", base: remoteBase, want: "s3://bucket/a/x.idx"},
+		// A colon in a relative name is not a URI scheme (conformance colon_in_paths).
+		{local: "colon:test:job.yaml", base: pmWork, want: pmWork + "/colon:test:job.yaml"},
+		{local: "colon:test:job.yaml", base: remoteBase, want: "s3://bucket/a/colon:test:job.yaml"},
+	}
+
+	for _, tt := range tests {
+		if got := outAbsolutize(tt.local, tt.base); got != tt.want {
+			t.Errorf("outAbsolutize(%q, %q) = %q, want %q", tt.local, tt.base, got, tt.want)
+		}
+	}
+}

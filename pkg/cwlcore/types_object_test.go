@@ -215,3 +215,88 @@ func TestFilesystemClassSymbolsMatchSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestPathDirname(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{in: "", want: ""},
+		{in: "/a/b/notes.md", want: "/a/b"},
+		{in: "notes.md", want: "."},
+		{in: "s3://bucket/a/b/x.txt", want: "s3://bucket/a/b"},
+		{in: "s3://top/report.csv", want: "s3://top/"},
+		{in: "s3://bare", want: "s3://bare/"},
+		// A trailing slash is ignored, as filepath.Dir does for "/a/b/".
+		{in: "gs://bucket/runs/r1/out/", want: "gs://bucket/runs/r1/out"},
+		{in: "https://example.com/data/page.html", want: "https://example.com/data"},
+		// The path is kept as written, not unescaped and re-encoded.
+		{in: "s3://bucket/a%20b/x.txt", want: "s3://bucket/a%20b"},
+		{in: "s3://bucket/a b/x.txt", want: "s3://bucket/a b"},
+		// A colon in a local name is not a URI scheme.
+		{in: "colon:test/job.yaml", want: "colon:test"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+
+			if got := PathDirname(tt.in); got != tt.want {
+				t.Errorf("PathDirname(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPathJoin(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		base string
+		rel  string
+		want string
+	}{
+		{base: "/a/b", rel: "x.idx", want: "/a/b/x.idx"},
+		{base: "s3://refs/genome", rel: "ref.fa.fai", want: "s3://refs/genome/ref.fa.fai"},
+		{base: "s3://top/", rel: "x.idx", want: "s3://top/x.idx"},
+		{base: "s3://up/a", rel: "../b/x.idx", want: "s3://up/b/x.idx"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.base+"+"+tt.rel, func(t *testing.T) {
+			t.Parallel()
+
+			if got := PathJoin(tt.base, tt.rel); got != tt.want {
+				t.Errorf("PathJoin(%q, %q) = %q, want %q", tt.base, tt.rel, got, tt.want)
+			}
+		})
+	}
+}
+
+// A File whose path is a remote URI keeps "//" after the scheme in its
+// dirname, as yardrail's worker sets s3:// paths on output Files.
+func TestFileSetPath_remoteDirname(t *testing.T) {
+	t.Parallel()
+
+	var f File
+
+	f.SetPath("s3://bucket/runs/r1/out/x.txt")
+
+	if got, want := f.Dirname(), "s3://bucket/runs/r1/out"; got != want {
+		t.Errorf("Dirname() = %q, want %q", got, want)
+	}
+
+	if got, want := f.Location(), "s3://bucket/runs/r1/out/x.txt"; got != want {
+		t.Errorf("Location() = %q, want %q", got, want)
+	}
+
+	var g File
+
+	g.SetPathAndLocation("s3://bucket/a/y.txt", "s3://bucket/a/y.txt")
+
+	if got, want := g.Dirname(), "s3://bucket/a"; got != want {
+		t.Errorf("SetPathAndLocation Dirname() = %q, want %q", got, want)
+	}
+}

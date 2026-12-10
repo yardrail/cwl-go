@@ -450,11 +450,11 @@ func TestCheckStepLoop(t *testing.T) {
 		},
 		{name: "empty entry", mutate: func(s *WorkflowStep) { s.Loop.Inputs[0].Source = nil }, wantErr: ErrInvalidLoop},
 		{
+			// cwltool accepts an entry whose only field is default: null; it sets the input to null.
 			name: "null default only",
 			mutate: func(s *WorkflowStep) {
 				s.Loop.Inputs[0] = LoopInput{ID: loopIn1, Default: salad.NewNullNode(salad.SourceLine{})}
 			},
-			wantErr: ErrInvalidLoop,
 		},
 		{
 			name:    "unknown OutputMethod",
@@ -695,5 +695,32 @@ func writeFixture(t *testing.T, path, content string) {
 	err := os.WriteFile(path, []byte(content), 0o600)
 	if err != nil {
 		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+func TestCheckStepLoopNamesTheTypedOutputMethods(t *testing.T) {
+	t.Parallel()
+
+	step := validLoopStep()
+	step.Loop.OutputMethod = "last"
+
+	err := CheckStepLoop(&step)
+	if err == nil || !strings.Contains(err.Error(), string(LoopLastIteration)) ||
+		!strings.Contains(err.Error(), string(LoopAllIterations)) {
+		t.Fatalf("CheckStepLoop = %v, want it to name %s and %s", err, LoopLastIteration, LoopAllIterations)
+	}
+}
+
+func TestLoadLoopAcceptsANullDefaultEntry(t *testing.T) {
+	t.Parallel()
+
+	process, err := loadLoopDoc(t, &loopDoc{stepReqs: stepLoopReq(lineLoopWhen, "loop: {i2: {default: null}}")})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	entries := loopStepOf(t, process).Loop.Inputs
+	if len(entries) != 1 || entries[0].Default == nil || !salad.IsNull(entries[0].Default) {
+		t.Fatalf("entries = %#v, want one whose default is an explicit null", entries)
 	}
 }

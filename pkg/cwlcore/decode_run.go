@@ -334,7 +334,7 @@ func (e *externalRuns) load(ctx context.Context, target runTarget) (Process, err
 		return nil, err
 	}
 
-	process, err := decodeTarget(doc, target.fragment)
+	process, err := decodeTargetWithSchema(doc, target.fragment, nil, e.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -355,18 +355,12 @@ func cacheKey(uri, fragment string) string {
 	return uri + "#" + fragment
 }
 
-// decodeTarget decodes the fragment's object, or the document's entry point if no fragment.
-func decodeTarget(doc *salad.Document, fragment string) (Process, error) {
-	if fragment == "" {
-		return Decode(doc)
-	}
-
-	return decodeFragment(doc, fragment)
-}
-
-// decodeTargetWithSchema is decodeTarget with schema awareness for extension classes.
-func decodeTargetWithSchema(doc *salad.Document, fragment string, loaded *salad.LoadedSchema) (Process, error) {
-	var opts []decoderOption
+// decodeTargetWithSchema decodes the fragment's object, or the document's entry point if no fragment, with
+// the load's decoder options and, when given, schema awareness for extension classes.
+func decodeTargetWithSchema(
+	doc *salad.Document, fragment string, loaded *salad.LoadedSchema, cfg *loadConfig,
+) (Process, error) {
+	opts := cfg.decoderOptions()
 	if loaded != nil {
 		opts = append(opts, withLoadedSchema(loaded))
 	}

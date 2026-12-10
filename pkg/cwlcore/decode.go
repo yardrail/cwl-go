@@ -62,7 +62,7 @@ func decodeAndResolve(
 	fragment string,
 	cfg *loadConfig,
 ) (Process, error) {
-	process, err := decodeTargetWithSchema(resolved.doc, fragment, resolved.loaded)
+	process, err := decodeTargetWithSchema(resolved.doc, fragment, resolved.loaded, cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -69,6 +69,7 @@ type decoder struct {
 	errs   []*salad.Error
 	causes []error // Sentinels the recorded errors stand for, so callers can test them with errors.Is.
 	loaded *salad.LoadedSchema
+	loop   bool // The load enabled the cwltool:Loop extension; see [WithLoopExtension].
 }
 
 type decoderOption func(*decoder)
@@ -77,9 +78,14 @@ func withLoadedSchema(ls *salad.LoadedSchema) decoderOption {
 	return func(d *decoder) { d.loaded = ls }
 }
 
+// withLoop makes the decoder lift cwltool:Loop requirements off workflow steps and reject misplaced ones.
+func withLoop() decoderOption {
+	return func(d *decoder) { d.loop = true }
+}
+
 // newDecoder starts one decode run.
 func newDecoder(opts ...decoderOption) *decoder {
-	d := &decoder{errs: make([]*salad.Error, 0), causes: nil, loaded: nil}
+	d := &decoder{errs: make([]*salad.Error, 0), causes: nil, loaded: nil, loop: false}
 	for _, o := range opts {
 		o(d)
 	}

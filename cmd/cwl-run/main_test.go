@@ -423,13 +423,11 @@ func TestRunRunsAWorkflowWithAnExternalRunReference(t *testing.T) {
 	}
 }
 
-// The two tests below pin the seam that cwlexec.WithSubworkflows exists for.
-//
-// A StepHandler is handed one invocation and nothing about the run around it,
-// so a Workflow under a step's run: has no way of its own to reach the registry
-// and configuration this command line resolved; without the context it falls
-// back to a fresh registry and the zero Config. The fixture nests two levels so
-// that the work happens inside the nested scheduler rather than the outer one.
+// The two tests below pin that a Workflow under a step's run: gets the registry
+// and configuration this command line resolved. A nested run inherits them from
+// the runner whose step started it; nothing is carried in the context. The
+// fixture nests two levels so that the work happens inside the nested scheduler
+// rather than the outer one.
 //
 // The nested run used to warn about a DockerRequirement hint, and the quiet test
 // below keyed on that. Container execution removed the warning — a hint is now

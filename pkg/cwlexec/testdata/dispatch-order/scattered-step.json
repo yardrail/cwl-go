@@ -1,0 +1,4 @@
+{"segments": [
+    {"batches": [["fan[0]", "fan[1]", "fan[2]"]], "suspensions": null,
+     "state": {"inputs":{"xs":["a","b","c"]},"steps":{"fan":{"outputs":{"a":["a","b","c"]},"status":"success","jobs":[{"outputs":{"a":"a"},"status":"success","index":[0]},{"outputs":{"a":"b"},"status":"success","index":[1]},{"outputs":{"a":"c"},"status":"success","index":[2]}],"shape":[3],"started":true}},"version":1}}
+]}

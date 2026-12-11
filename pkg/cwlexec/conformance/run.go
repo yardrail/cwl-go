@@ -110,7 +110,7 @@ func execute(
 		return nil, err
 	}
 
-	result, err := runner.Run(cwlexec.WithSubworkflows(ctx, registry, settings), inputs)
+	result, err := runner.Run(ctx, inputs)
 	if err != nil {
 		return nil, err
 	}

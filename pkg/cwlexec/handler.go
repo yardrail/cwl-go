@@ -67,8 +67,12 @@ type StepCall struct {
 	// ScatterIndex is empty for unscattered steps.
 	ScatterIndex []int
 	// Iteration is the 1-based iteration of a loop step (the cwltool:Loop extension); 0 for any other step.
-	// An invocation is identified by StepID, ScatterIndex and Iteration together.
+	// An invocation is identified by StepID, ScatterIndex and Iteration together, within its run.
 	Iteration int
+	// Parent is the chain of subworkflow-step invocations the call runs inside, outermost first; empty for a
+	// step of the top-level run. Together with the fields above it identifies the invocation across every
+	// level of nesting; see [StepCall.Path].
+	Parent StepPath
 	// Requirements may be nil (reads as empty scope).
 	Requirements      *cwlcore.RequirementScope
 	Resources         Resources
@@ -152,6 +156,20 @@ func (c *StepCall) Suspend(token string, payload []byte) (Result, error) {
 	}
 
 	return Result{Status: StatusSuspended, Outputs: nil, Suspension: suspension, Process: nil}, nil
+}
+
+// Address is the call's own address within its run.
+func (c *StepCall) Address() StepAddress {
+	return StepAddress{StepID: c.StepID, ScatterIndex: slices.Clone(c.ScatterIndex), Iteration: c.Iteration}
+}
+
+// Path is the call's full address: [StepCall.Parent] followed by [StepCall.Address]. For calls the engine
+// built it is unique among the invocations of a run and all the runs the engine nested in it, so a host can
+// key events, logs and per-step resources by it, as JSON or as [StepPath.String]. A runner a host builds
+// itself, inside a handler or not, starts again from an empty Parent. The result shares no memory with the
+// call.
+func (c *StepCall) Path() StepPath {
+	return append(c.Parent.clone(), c.Address())
 }
 
 // Evaluator returns Eval if set, otherwise derives one from Requirements via [EvaluatorFor].

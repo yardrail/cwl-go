@@ -26,11 +26,6 @@ func commandLineToolPlaceholder() StepHandler {
 	return commandLineToolHandler{}
 }
 
-// workflowPlaceholder returns the handler registered for Workflow.
-func workflowPlaceholder() StepHandler {
-	return workflowHandler{}
-}
-
 // describe renders the call for error messages. Tolerates nil.
 func describe(call *StepCall) string {
 	if call == nil {

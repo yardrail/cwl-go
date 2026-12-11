@@ -1,6 +1,7 @@
 package cwlexec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,7 +23,79 @@ type StepAddress struct {
 // StepPath is a chain of invocations, outermost first: every element but the last is the invocation of a
 // subworkflow step the next one runs inside. The empty path is the top-level run. The JSON form is
 // normative; [StepPath.String] is a derived key for display, logs and lookups.
+//
+// In JSON a path is an array of addresses, and the empty path, nil or not, is always written as []. Decoding
+// reads both [] and null as the nil path, and rejects with [ErrStepPath] an address [StepPath.String] could
+// not render back: an empty step ID, or a negative scatter coordinate or iteration.
 type StepPath []StepAddress
+
+// MarshalJSON writes the path as an array of addresses, and the empty path as [].
+func (p StepPath) MarshalJSON() ([]byte, error) {
+	if len(p) == 0 {
+		return []byte("[]"), nil
+	}
+
+	encoded, err := json.Marshal([]StepAddress(p))
+	if err != nil {
+		return nil, fmt.Errorf("encoding step path: %w", err)
+	}
+
+	return encoded, nil
+}
+
+// UnmarshalJSON reads an array of addresses, each checked as [StepAddress.UnmarshalJSON] does. An empty
+// array and null both decode as the nil path.
+func (p *StepPath) UnmarshalJSON(data []byte) error {
+	var addresses []StepAddress
+
+	err := json.Unmarshal(data, &addresses)
+	if err != nil {
+		return fmt.Errorf("decoding step path: %w", err)
+	}
+
+	*p = nil
+	if len(addresses) > 0 {
+		*p = addresses
+	}
+
+	return nil
+}
+
+// UnmarshalJSON reads an address and rejects, with [ErrStepPath], one [StepAddress.String] could not render
+// back: an empty or missing step ID, or a negative scatter coordinate or iteration.
+func (a *StepAddress) UnmarshalJSON(data []byte) error {
+	type plain StepAddress
+
+	var decoded plain
+
+	err := json.Unmarshal(data, &decoded)
+	if err != nil {
+		return fmt.Errorf("decoding step address: %w", err)
+	}
+
+	err = validateAddress(StepAddress(decoded))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStepPath, err)
+	}
+
+	*a = StepAddress(decoded)
+
+	return nil
+}
+
+// validateAddress reports why an address cannot round-trip through its string form, if it cannot.
+func validateAddress(address StepAddress) error {
+	switch {
+	case address.StepID == "":
+		return errStepIDEmpty
+	case slices.ContainsFunc(address.ScatterIndex, func(coordinate int) bool { return coordinate < 0 }):
+		return errPathScatterIndex
+	case address.Iteration < 0:
+		return errPathIteration
+	default:
+		return nil
+	}
+}
 
 // stepPathReserved are the bytes a step ID is percent-encoded for in the string form.
 const stepPathReserved = "%/[]#"

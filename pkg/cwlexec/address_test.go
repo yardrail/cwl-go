@@ -2,6 +2,7 @@ package cwlexec
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -189,6 +190,8 @@ func TestStepPathJSONShape(t *testing.T) {
 			path:     StepPath{{StepID: "a", ScatterIndex: []int{1}, Iteration: 2}},
 			wantJSON: `[{"stepId":"a","scatterIndex":[1],"iteration":2}]`,
 		},
+		{name: "nil path", path: nil, wantJSON: `[]`},
+		{name: "empty path", path: StepPath{}, wantJSON: `[]`},
 		{
 			name:     "reserved characters stay raw",
 			path:     StepPath{{StepID: "a/b#c"}, {StepID: "d"}},
@@ -294,4 +297,57 @@ func FuzzParseStepPath(f *testing.F) {
 			t.Fatalf("ParseStepPath(%q) = %#v, %v; want %#v", built.String(), reparsed, err, built)
 		}
 	})
+}
+
+// jsonNull is the JSON null literal.
+const jsonNull = "null"
+
+func TestStepPathJSONDecodesTheEmptyPathAsNil(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{`[]`, jsonNull} {
+		path := StepPath{{StepID: "stale"}}
+
+		err := json.Unmarshal([]byte(raw), &path)
+		if err != nil {
+			t.Fatalf("json.Unmarshal(%s): %v", raw, err)
+		}
+
+		if path != nil {
+			t.Fatalf("json.Unmarshal(%s) = %#v, want the nil path", raw, path)
+		}
+	}
+}
+
+func TestStepPathJSONRejectsWhatTheStringFormCannotHold(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "empty step ID", raw: `[{"stepId":""}]`},
+		{name: "missing step ID", raw: `[{"iteration":1}]`},
+		{name: "negative scatter index", raw: `[{"stepId":"a","scatterIndex":[0,-1]}]`},
+		{name: "negative iteration", raw: `[{"stepId":"a","iteration":-3}]`},
+		{name: "bad segment after a good one", raw: `[{"stepId":"a"},{"stepId":""}]`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var path StepPath
+
+			err := json.Unmarshal([]byte(tc.raw), &path)
+			assertErrorIs(t, "json.Unmarshal("+tc.raw+")", err, ErrStepPath)
+
+			var address StepAddress
+
+			if tc.raw[1:len(tc.raw)-1] != "" && !strings.Contains(tc.raw, "},{") {
+				err = json.Unmarshal([]byte(tc.raw[1:len(tc.raw)-1]), &address)
+				assertErrorIs(t, "json.Unmarshal of the address", err, ErrStepPath)
+			}
+		})
+	}
 }

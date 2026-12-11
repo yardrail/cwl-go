@@ -88,8 +88,10 @@ type orderCase struct {
 	spec     *wfSpec
 	inputs   map[string]any
 	name     string
+	onError  OnError
 	resumes  [][]ResumedStep
 	parallel int
+	failing  bool // the run ends in a step failure, which Run reports as an error
 }
 
 // orderGolden is what every segment (the Run, then each Resume) of an ordering fixture produced.
@@ -138,6 +140,15 @@ func loopBesideScatter() *wfSpec {
 	return spec
 }
 
+// failLeft fails the diamond's left branch and answers every other call with the join rule.
+func failLeft(ctx context.Context, call *StepCall) (Result, error) {
+	if call.StepID == stepLeft {
+		return PermanentFail(errLeafRefused)
+	}
+
+	return joinHandler()(ctx, call)
+}
+
 // orderCases are the fixtures whose dispatch order, suspension order and serialized state are pinned.
 func orderCases() []orderCase {
 	seed := object("x", "seed")
@@ -166,6 +177,10 @@ func orderCases() []orderCase {
 			handler: counting, inputs: object(inN, int64(1)),
 		},
 		{
+			name: "failure with continue", spec: diamondWorkflow(), handler: failLeft, inputs: seed,
+			onError: OnErrorContinue, failing: true,
+		},
+		{
 			name: "loop and scatter suspend", spec: loopBesideScatter(),
 			handler: suspendAtTwo, inputs: object(inN, int64(1), "xs", list(int64(1), int64(2), int64(3))),
 			resumes: [][]ResumedStep{{
@@ -178,38 +193,73 @@ func orderCases() []orderCase {
 
 // TestDispatchOrderIsUnchangedWithoutSubworkflows pins what an embedding host that replays its commands
 // depends on, for documents with no subworkflow step: the batches Pending hands out and their order, the
-// order suspensions are listed in, and the bytes of the serialized state. The goldens were recorded before
-// step addresses and nested-run inheritance existed; neither may change them.
+// order suspensions are listed in, and the bytes of the serialized state. Every fixture runs twice: under a
+// serial ExecuteFunc, where the batches are observable, and under the default goroutine loop, where only
+// the suspensions and the state are. The goldens were recorded before step addresses and nested-run
+// inheritance existed; neither may change them.
 func TestDispatchOrderIsUnchangedWithoutSubworkflows(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range orderCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+		for _, mode := range []dispatchMode{serialExecuteFunc, goroutineLoop} {
+			t.Run(tc.name+", "+string(mode), func(t *testing.T) {
+				t.Parallel()
 
-			golden := readOrderGolden(t, strings.ToLower(strings.ReplaceAll(tc.name, " ", "-")))
-			trace := &batchTrace{}
-			registry := testRegistry(func(ctx context.Context, call *StepCall) (Result, error) {
-				trace.add(call)
-
-				return tc.handler(ctx, call)
+				checkOrderCase(t, &tc, mode)
 			})
-			runner := mustRunner(t, tc.spec, registry, &Config{ExecuteFunc: trace.executor(), MaxParallel: tc.parallel})
+		}
+	}
+}
 
-			assertInt(t, "segments", len(golden.Segments), len(tc.resumes)+1)
+// dispatchMode is how an ordering fixture's invocations are dispatched.
+type dispatchMode string
 
-			var state RunState
+const (
+	// serialExecuteFunc runs each Pending batch in order through an ExecuteFunc; batches are observable.
+	serialExecuteFunc dispatchMode = "ExecuteFunc"
+	// goroutineLoop is the runner's default goroutine loop.
+	goroutineLoop dispatchMode = "goroutine loop"
+)
 
-			for index := range golden.Segments {
-				want := &golden.Segments[index]
-				result := runSegment(t, runner, &tc, index, state)
-				state = roundTrip(t, result.State)
+// checkOrderCase drives one ordering fixture through its segments and compares each with its golden. The
+// batches are compared only under serialExecuteFunc.
+func checkOrderCase(t *testing.T, tc *orderCase, mode dispatchMode) {
+	t.Helper()
 
-				assertDeepEqual(t, "batches", trace.take(), want.Batches)
-				assertDeepEqual(t, "suspensions", suspensionLabels(result.Suspensions), want.Suspensions)
-				assertDeepEqual(t, "state", stateJSON(t, result.State), compactJSON(t, want.State))
-			}
-		})
+	serial := mode == serialExecuteFunc
+
+	golden := readOrderGolden(t, strings.ToLower(strings.ReplaceAll(tc.name, " ", "-")))
+	trace := &batchTrace{}
+	registry := testRegistry(func(ctx context.Context, call *StepCall) (Result, error) {
+		if serial {
+			trace.add(call)
+		}
+
+		return tc.handler(ctx, call)
+	})
+
+	cfg := &Config{MaxParallel: tc.parallel, OnError: tc.onError}
+	if serial {
+		cfg.ExecuteFunc = trace.executor()
+	}
+
+	runner := mustRunner(t, tc.spec, registry, cfg)
+
+	assertInt(t, "segments", len(golden.Segments), len(tc.resumes)+1)
+
+	var state RunState
+
+	for index := range golden.Segments {
+		want := &golden.Segments[index]
+		result := runSegment(t, runner, tc, index, state)
+		state = roundTrip(t, result.State)
+
+		if serial {
+			assertDeepEqual(t, "batches", trace.take(), want.Batches)
+		}
+
+		assertDeepEqual(t, "suspensions", suspensionLabels(result.Suspensions), want.Suspensions)
+		assertDeepEqual(t, "state", stateJSON(t, result.State), compactJSON(t, want.State))
 	}
 }
 
@@ -247,8 +297,8 @@ func runSegment(t *testing.T, runner *Runner, tc *orderCase, index int, state Ru
 		result, err = runner.Resume(t.Context(), state, tc.resumes[index-1])
 	}
 
-	if err != nil {
-		t.Fatalf("segment %d: %v", index, err)
+	if (err != nil) != tc.failing {
+		t.Fatalf("segment %d: error = %v, want an error: %v", index, err, tc.failing)
 	}
 
 	return result

@@ -202,6 +202,14 @@ linters:
           - gosec
         text: "G401|G505"
         path: "pkg/cwlexec/.*_digest\\.go$"
+      # DispatchLoop.Context returns the context the run it drives was started
+      # with, so a host that schedules invocations itself (as coroutines on a
+      # deterministic scheduler) can spawn and block on the right one. The
+      # value lives exactly as long as that one Run/Resume call: the same
+      # call-scoped exception net/http makes for http.Request's context.
+      - linters:
+          - containedctx
+        path: "pkg/cwlexec/dispatch\\.go$"
       - linters:
           - revive
         text: "file-length-limit"

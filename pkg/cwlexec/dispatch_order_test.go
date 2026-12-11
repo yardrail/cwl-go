@@ -1,0 +1,292 @@
+package cwlexec
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/yardrail/cwl-go/pkg/cwlcore"
+)
+
+// batchTrace records, per Pending batch, the invocations a serial ExecuteFunc ran, in the order it ran them.
+type batchTrace struct {
+	batches [][]string
+	mu      sync.Mutex
+}
+
+// open starts a new batch.
+func (b *batchTrace) open() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.batches = append(b.batches, nil)
+}
+
+// add records a handler call in the current batch.
+func (b *batchTrace) add(call *StepCall) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	last := len(b.batches) - 1
+	b.batches[last] = append(b.batches[last], invocationLabel(call.StepID, call.ScatterIndex, call.Iteration))
+}
+
+// take returns the batches recorded so far and starts over.
+func (b *batchTrace) take() [][]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	taken := b.batches
+	b.batches = nil
+
+	return taken
+}
+
+// executor is a serial ExecuteFunc that opens a batch in the trace for every Pending call that returns work.
+func (b *batchTrace) executor() func(*DispatchLoop) error {
+	return func(loop *DispatchLoop) error {
+		for {
+			pending := loop.Pending()
+			if len(pending) == 0 && loop.InFlight() == 0 {
+				return nil
+			}
+
+			b.open()
+
+			for _, invocation := range pending {
+				result, err := invocation.Run(context.Background())
+				loop.Complete(invocation.ID(), result, err)
+			}
+		}
+	}
+}
+
+// invocationLabel renders an invocation as its step, scatter index and iteration, e.g. "fan[1]" or "iter#2".
+func invocationLabel(step string, index []int, iteration int) string {
+	label := step
+	if len(index) > 0 {
+		label += strings.ReplaceAll(fmt.Sprint(index), " ", ",")
+	}
+
+	if iteration > 0 {
+		label += fmt.Sprintf("#%d", iteration)
+	}
+
+	return label
+}
+
+// orderCase is one document without a subworkflow step, run, then resumed once per further element of
+// resumes. Its expectations are in testdata/dispatch-order/<name>.json, the name lower-cased with dashes.
+type orderCase struct {
+	handler  func(context.Context, *StepCall) (Result, error)
+	spec     *wfSpec
+	inputs   map[string]any
+	name     string
+	resumes  [][]ResumedStep
+	parallel int
+}
+
+// orderGolden is what every segment (the Run, then each Resume) of an ordering fixture produced.
+type orderGolden struct {
+	Segments []orderSegment `json:"segments"`
+}
+
+// orderSegment is what one Run or Resume of an ordering fixture produced.
+type orderSegment struct {
+	Batches     [][]string      `json:"batches"`
+	Suspensions []string        `json:"suspensions"`
+	State       json.RawMessage `json:"state"`
+}
+
+// gateHandler suspends the named steps and answers every other call with the join rule.
+func gateHandler(gates ...string) func(context.Context, *StepCall) (Result, error) {
+	rest := joinHandler()
+
+	return func(ctx context.Context, call *StepCall) (Result, error) {
+		for _, gate := range gates {
+			if call.StepID == gate {
+				return call.Suspend(gate, []byte(gate))
+			}
+		}
+
+		return rest(ctx, call)
+	}
+}
+
+// suspendAtTwo suspends any invocation whose n is 2 and answers the rest with a = n + 1.
+func suspendAtTwo(_ context.Context, call *StepCall) (Result, error) {
+	if intOf(call.Inputs[portIn]) == 2 {
+		return call.Suspend(call.StepID, nil)
+	}
+
+	return countUp(nil, call)
+}
+
+// loopBesideScatter is the loop fixture with an independent scattered step after it in plan order.
+func loopBesideScatter() *wfSpec {
+	spec := loopSpec(countLoop(whenBelow4, cwlcore.LoopAllIterations))
+	spec.inputs = append(spec.inputs, "xs")
+	spec.steps = append(spec.steps, scatterOverInput().steps...)
+	spec.outputs = append(spec.outputs, outSpec{name: portSeen, sources: []string{stepFan + "/" + portA}})
+
+	return spec
+}
+
+// orderCases are the fixtures whose dispatch order, suspension order and serialized state are pinned.
+func orderCases() []orderCase {
+	seed := object("x", "seed")
+	counting := func(_ context.Context, call *StepCall) (Result, error) { return countUp(nil, call) }
+
+	return []orderCase{
+		{name: "fan-out", spec: diamondWorkflow(), handler: joinHandler(), inputs: seed},
+		{
+			name: "scattered step", spec: scatterOverInput(), handler: identityHandler(),
+			inputs: object("xs", list("a", "b", "c")),
+		},
+		{
+			name: "MaxParallel 1", spec: diamondWorkflow(), handler: joinHandler(),
+			inputs: seed, parallel: 1,
+		},
+		{
+			name: "suspend and resume", spec: diamondWorkflow(),
+			handler: gateHandler(stepLeft, stepRight), inputs: seed,
+			resumes: [][]ResumedStep{{
+				{StepID: stepRight, Status: StatusSuccess, Outputs: object(portA, "R")},
+				{StepID: stepLeft, Status: StatusSuccess, Outputs: object(portA, "L")},
+			}},
+		},
+		{
+			name: "counter loop", spec: loopSpec(countLoop(whenBelow4, cwlcore.LoopAllIterations)),
+			handler: counting, inputs: object(inN, int64(1)),
+		},
+		{
+			name: "loop and scatter suspend", spec: loopBesideScatter(),
+			handler: suspendAtTwo, inputs: object(inN, int64(1), "xs", list(int64(1), int64(2), int64(3))),
+			resumes: [][]ResumedStep{{
+				{StepID: stepFan, ScatterIndex: []int{1}, Status: StatusSuccess, Outputs: object(portA, int64(20))},
+				{StepID: stepIter, Iteration: 2, Status: StatusSuccess, Outputs: object(portA, int64(3))},
+			}},
+		},
+	}
+}
+
+// TestDispatchOrderIsUnchangedWithoutSubworkflows pins what an embedding host that replays its commands
+// depends on, for documents with no subworkflow step: the batches Pending hands out and their order, the
+// order suspensions are listed in, and the bytes of the serialized state. The goldens were recorded before
+// step addresses and nested-run inheritance existed; neither may change them.
+func TestDispatchOrderIsUnchangedWithoutSubworkflows(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range orderCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			golden := readOrderGolden(t, strings.ToLower(strings.ReplaceAll(tc.name, " ", "-")))
+			trace := &batchTrace{}
+			registry := testRegistry(func(ctx context.Context, call *StepCall) (Result, error) {
+				trace.add(call)
+
+				return tc.handler(ctx, call)
+			})
+			runner := mustRunner(t, tc.spec, registry, &Config{ExecuteFunc: trace.executor(), MaxParallel: tc.parallel})
+
+			assertInt(t, "segments", len(golden.Segments), len(tc.resumes)+1)
+
+			var state RunState
+
+			for index := range golden.Segments {
+				want := &golden.Segments[index]
+				result := runSegment(t, runner, &tc, index, state)
+				state = roundTrip(t, result.State)
+
+				assertDeepEqual(t, "batches", trace.take(), want.Batches)
+				assertDeepEqual(t, "suspensions", suspensionLabels(result.Suspensions), want.Suspensions)
+				assertDeepEqual(t, "state", stateJSON(t, result.State), compactJSON(t, want.State))
+			}
+		})
+	}
+}
+
+// readOrderGolden loads an ordering fixture's expectations.
+func readOrderGolden(t *testing.T, name string) orderGolden {
+	t.Helper()
+
+	raw, err := os.ReadFile(filepath.Join("testdata", "dispatch-order", name+".json"))
+	if err != nil {
+		t.Fatalf("reading the golden: %v", err)
+	}
+
+	var golden orderGolden
+
+	err = json.Unmarshal(raw, &golden)
+	if err != nil {
+		t.Fatalf("decoding the golden: %v", err)
+	}
+
+	return golden
+}
+
+// runSegment runs the first segment or resumes a later one, failing the test on an error.
+func runSegment(t *testing.T, runner *Runner, tc *orderCase, index int, state RunState) RunResult {
+	t.Helper()
+
+	var (
+		result RunResult
+		err    error
+	)
+
+	if index == 0 {
+		result, err = runner.Run(t.Context(), tc.inputs)
+	} else {
+		result, err = runner.Resume(t.Context(), state, tc.resumes[index-1])
+	}
+
+	if err != nil {
+		t.Fatalf("segment %d: %v", index, err)
+	}
+
+	return result
+}
+
+// suspensionLabels renders listed suspensions in order; nil when there are none.
+func suspensionLabels(suspensions []Suspension) []string {
+	var labels []string
+
+	for _, waiting := range suspensions {
+		labels = append(labels, invocationLabel(waiting.StepID, waiting.ScatterIndex, waiting.Iteration))
+	}
+
+	return labels
+}
+
+// stateJSON is a state's serialized form.
+func stateJSON(t *testing.T, state RunState) string {
+	t.Helper()
+
+	encoded, err := json.Marshal(&state)
+	if err != nil {
+		t.Fatalf("json.Marshal(RunState): %v", err)
+	}
+
+	return string(encoded)
+}
+
+// compactJSON strips the insignificant whitespace of a golden, keeping its key order and content byte for byte.
+func compactJSON(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+
+	var compacted bytes.Buffer
+
+	err := json.Compact(&compacted, raw)
+	if err != nil {
+		t.Fatalf("json.Compact: %v", err)
+	}
+
+	return compacted.String()
+}

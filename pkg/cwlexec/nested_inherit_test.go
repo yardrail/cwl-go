@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,15 +23,6 @@ var fixedNow = time.Date(2001, time.March, 4, 5, 6, 7, 0, time.UTC)
 // echoLeaf answers a = x.
 func echoLeaf(_ *callLog, call *StepCall) (Result, error) {
 	return Success(object(portA, call.Inputs[subIn]))
-}
-
-// failingLeaf fails subStep and answers every other step with a = x.
-func failingLeaf(log *callLog, call *StepCall) (Result, error) {
-	if call.StepID == subStep {
-		return PermanentFail(errLeafRefused)
-	}
-
-	return echoLeaf(log, call)
 }
 
 // extensionProcess is a run: process of a class only a registry that registers extensionClass can dispatch.
@@ -78,6 +71,63 @@ func besideWorkflow() *cwlcore.Workflow {
 	return sub
 }
 
+// failingBesideWorkflow is besideWorkflow with subStep's input valueFrom throwing. The step fails while the
+// nested run starts it, before any handler is dispatched, so whether beside runs depends on OnError alone.
+func failingBesideWorkflow() *cwlcore.Workflow {
+	sub := besideWorkflow()
+	sub.Steps[0].In[0].ValueFrom = "$(inputs.missing.field)"
+
+	return sub
+}
+
+// busyFor300ms is an expression that spins for 300ms of wall-clock time, well within the default
+// evaluation timeout and well beyond the one the eval-timeout row sets.
+const busyFor300ms = "$((function() { var until = Date.now() + 300; while (Date.now() < until) {} return 'late'; })())"
+
+// budgetLog records the budgets a Config.SelectResources was called with. Safe for concurrent use.
+type budgetLog struct {
+	seen []ResourceBudget
+	mu   sync.Mutex
+}
+
+// record is a SelectResources that logs the budget and selects as the default does.
+func (b *budgetLog) record(request ResourceRequest, budget ResourceBudget) (Resources, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.seen = append(b.seen, budget)
+
+	return DefaultSelectResources(request, budget)
+}
+
+// budgets returns the recorded budgets.
+func (b *budgetLog) budgets() []ResourceBudget {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return slices.Clone(b.seen)
+}
+
+// scatteredWorkflow is subWorkflow(subURI, nil) with its step scattered over x.
+func scatteredWorkflow() *cwlcore.Workflow {
+	sub := subWorkflow(subURI, nil)
+	sub.Steps[0].Scatter = []string{sub.Steps[0].In[0].ID}
+
+	return sub
+}
+
+// probingLeaf answers a = x after holding the call open long enough for probe to observe overlap.
+func probingLeaf(probe *concurrencyProbe) func(context.Context, *StepCall) (Result, error) {
+	return func(_ context.Context, call *StepCall) (Result, error) {
+		probe.enter()
+		defer probe.leave()
+
+		time.Sleep(20 * time.Millisecond)
+
+		return Success(object(portA, call.Inputs[subIn]))
+	}
+}
+
 // requiringWorkflow is subWorkflow(subURI, nil) whose step declares an extension requirement.
 func requiringWorkflow() *cwlcore.Workflow {
 	sub := subWorkflow(subURI, nil)
@@ -93,6 +143,7 @@ type inheritCase struct {
 	cfg      *Config
 	registry func(*callLog) *Registry // nil: logged(log, echoLeaf)
 	check    func(t *testing.T, log *callLog, result RunResult, err error)
+	inputs   map[string]any // nil: x = "one"
 	name     string
 }
 
@@ -107,9 +158,14 @@ func countingExecutor(loops *atomic.Int64) func(*DispatchLoop) error {
 	}
 }
 
-// inheritCases are the rows of TestNestedRunInheritsFromItsRunner.
+// inheritCases are the rows of TestNestedRunInheritsFromItsRunner. Each fails when its field stops being
+// inherited. NoComputeChecksum has no row: it reaches a nested run through the subworkflow step's own call,
+// which the dispatching runner sets from its Config, whether or not the Config itself is inherited (see
+// TestChildConfigCarriesNoComputeChecksum).
 func inheritCases() []inheritCase {
 	executed := &atomic.Int64{}
+	selected := &budgetLog{}
+	probe := &concurrencyProbe{}
 
 	return []inheritCase{
 		{
@@ -133,25 +189,53 @@ func inheritCases() []inheritCase {
 			check: wantFinal("2001-03-04T05:06:07.000Z"),
 		},
 		{
-			name: "on error continue", sub: besideWorkflow(),
-			registry: func(log *callLog) *Registry { return logged(log, failingLeaf) },
-			cfg:      &Config{OnError: OnErrorContinue, MaxParallel: 1},
-			check:    wantBesideCalls(1),
+			name: "on error continue", sub: failingBesideWorkflow(), cfg: &Config{OnError: OnErrorContinue},
+			check: wantBesideCalls(1),
 		},
 		{
-			name: "on error stop", sub: besideWorkflow(),
-			registry: func(log *callLog) *Registry { return logged(log, failingLeaf) },
-			cfg:      &Config{MaxParallel: 1},
-			check:    wantBesideCalls(0),
+			// The control: the zero Config stops at the first failure, so this row passes with or without
+			// inheritance and is here to show the continue row is decided by OnError alone.
+			name: "on error stop", sub: failingBesideWorkflow(), cfg: &Config{},
+			check: wantBesideCalls(0),
 		},
 		{
-			name: "no checksum", sub: subWorkflow(subURI, nil), cfg: &Config{NoComputeChecksum: true},
-			check: func(t *testing.T, log *callLog, _ RunResult, err error) {
+			name: "max parallel", sub: scatteredWorkflow(), cfg: &Config{MaxParallel: 1},
+			registry: func(*callLog) *Registry { return testRegistry(probingLeaf(probe)) },
+			inputs:   object(subIn, list(int64(1), int64(2), int64(3), int64(4))),
+			check: func(t *testing.T, _ *callLog, _ RunResult, err error) {
 				t.Helper()
 
-				if err != nil || !log.of(subStep)[0].NoComputeChecksum {
-					t.Fatalf("Run: %v; the nested call did not get NoComputeChecksum", err)
+				if err != nil {
+					t.Fatalf("Run: %v", err)
 				}
+
+				assertInt(t, "peak concurrency of the nested scatter", probe.observed(), 1)
+			},
+		},
+		{
+			name: "lenient requirements", sub: requiringWorkflow(), cfg: &Config{LenientRequirements: true},
+			check: wantFinal(valueOne),
+		},
+		{
+			name: "eval timeout",
+			sub:  valueFromWorkflow(busyFor300ms),
+			cfg:  &Config{EvalTimeout: 20 * time.Millisecond},
+			check: func(t *testing.T, _ *callLog, _ RunResult, err error) {
+				t.Helper()
+
+				assertErrorIs(t, "Run", err, cwlcore.ErrExpressionTimeout)
+			},
+		},
+		{
+			name: "resource selection and budget", sub: subWorkflow(subURI, nil),
+			cfg: &Config{SelectResources: selected.record, Resources: ResourceBudget{Cores: 7}},
+			check: func(t *testing.T, _ *callLog, result RunResult, err error) {
+				t.Helper()
+
+				wantFinal(valueOne)(t, nil, result, err)
+				// One selection for the subworkflow step itself, one for the nested leaf.
+				assertDeepEqual(t, "budgets selected against", selected.budgets(),
+					[]ResourceBudget{{Cores: 7}, {Cores: 7}})
 			},
 		},
 		{
@@ -180,12 +264,15 @@ func wantFinal(value any) func(*testing.T, *callLog, RunResult, error) {
 	}
 }
 
-// wantBesideCalls checks the leaf failed the run and the step beside it ran calls times.
+// wantBesideCalls checks the leaf step failed the run and the step beside it ran calls times.
 func wantBesideCalls(calls int) func(*testing.T, *callLog, RunResult, error) {
 	return func(t *testing.T, log *callLog, _ RunResult, err error) {
 		t.Helper()
 
-		assertErrorIs(t, "Run", err, errLeafRefused)
+		if err == nil || !strings.Contains(err.Error(), subStep) {
+			t.Fatalf("Run error = %v, want the failure of step %q", err, subStep)
+		}
+
 		assertInt(t, "calls to the independent step", len(log.of(stepBeside)), calls)
 	}
 }
@@ -204,12 +291,12 @@ func TestNestedRunInheritsFromItsRunner(t *testing.T) {
 				registry = tc.registry(log)
 			}
 
-			result, err := mustRunner(
-				t,
-				outerSpec(tc.sub, nil),
-				registry,
-				tc.cfg,
-			).Run(t.Context(), object(subIn, valueOne))
+			inputs := tc.inputs
+			if inputs == nil {
+				inputs = object(subIn, valueOne)
+			}
+
+			result, err := mustRunner(t, outerSpec(tc.sub, nil), registry, tc.cfg).Run(t.Context(), inputs)
 			tc.check(t, log, result, err)
 		})
 	}

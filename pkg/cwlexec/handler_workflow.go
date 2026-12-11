@@ -28,6 +28,9 @@ var _ StepHandler = workflowHandler{}
 // subworkflowKey is the context key for the [WithSubworkflows] override.
 type subworkflowKey struct{}
 
+// ancestorsKey is the context key for the ancestor chain of the nested run a context was handed to.
+type ancestorsKey struct{}
+
 // subworkflowEnv is what a nested run is built from: the registry its steps dispatch through, the config
 // [subworkflowEnv.childConfig] derives its own from, and the workflows enclosing it, for cycle detection.
 type subworkflowEnv struct {
@@ -52,7 +55,8 @@ func WithSubworkflows(ctx context.Context, registry *Registry, cfg *Config) cont
 // nestedEnv is where the nested run of call comes from: the runner that dispatched call, with its registry
 // and config each replaced by a [WithSubworkflows] override when ctx carries one. A call the scheduler did
 // not build has no runner behind it and falls back to the override, then to the built-in registry and the
-// zero [Config].
+// zero [Config]. The ancestor chain is the runner's merged with the one ctx carries, so a cycle is caught
+// whichever of the two a wrapper around this handler dropped.
 func nestedEnv(ctx context.Context, call *StepCall) subworkflowEnv {
 	env := subworkflowEnv{registry: nil, cfg: nil, ancestors: nil}
 
@@ -66,11 +70,37 @@ func nestedEnv(ctx context.Context, call *StepCall) subworkflowEnv {
 		env.cfg = cmp.Or(override.cfg, env.cfg)
 	}
 
+	env.ancestors = mergeAncestors(env.ancestors, ancestorsFrom(ctx))
+
 	if env.registry == nil {
 		env.registry = NewRegistry()
 	}
 
 	return env
+}
+
+// ancestorsFrom returns the ancestor chain ctx carries; nil when it carries none.
+func ancestorsFrom(ctx context.Context) []cwlcore.StepContainer {
+	carried, found := ctx.Value(ancestorsKey{}).([]cwlcore.StepContainer)
+	if !found {
+		return nil
+	}
+
+	return carried
+}
+
+// mergeAncestors returns chain followed by every workflow of carried not already in it. Neither input is
+// modified, and the result shares no spare capacity with chain.
+func mergeAncestors(chain, carried []cwlcore.StepContainer) []cwlcore.StepContainer {
+	merged := slices.Clip(chain)
+
+	for _, ancestor := range carried {
+		if !slices.Contains(merged, ancestor) {
+			merged = append(merged, ancestor)
+		}
+	}
+
+	return merged
 }
 
 // newChildRunner builds the runner for the nested run of call, which runs sc: requirements inherited from
@@ -161,7 +191,9 @@ func runSubworkflow(ctx context.Context, call *StepCall) (Result, error) {
 
 	call.Log().Debug("running subworkflow", "step", call.StepID, "workflow", sc.Base().ID, "dir", child.cfg.OutDir)
 
-	run, err := child.Run(ctx, call.Inputs)
+	// The chain also travels in the context, so that a wrapper which hands this handler a call it rebuilt
+	// (losing the link to the dispatching runner) still has the nested runs' cycles detected.
+	run, err := child.Run(context.WithValue(ctx, ancestorsKey{}, child.ancestors), call.Inputs)
 
 	return subResult(call, run, err)
 }

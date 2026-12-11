@@ -85,6 +85,16 @@ type StepCall struct {
 	Logger *slog.Logger
 	// NoComputeChecksum is [Config.NoComputeChecksum]: collect output Files without hashing them.
 	NoComputeChecksum bool
+
+	// nest links a call the scheduler built to the run that dispatched it; nil for a hand-built call.
+	nest *callNest
+}
+
+// callNest is what the scheduler tells the built-in Workflow handler about the run a call belongs to.
+type callNest struct {
+	// parent is the runner that dispatched the call. A nested run inherits its registry, config and
+	// ancestor chain.
+	parent *Runner
 }
 
 // StepHandler executes one invocation of a process class. Must be safe for concurrent use.

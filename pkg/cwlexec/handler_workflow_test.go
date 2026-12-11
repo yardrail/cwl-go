@@ -96,19 +96,12 @@ func outerSpec(sub cwlcore.Process, scatter []string) *wfSpec {
 	}
 }
 
-// nestedCtx returns the context a run with subworkflows in it is driven under: the one that carries
-// the caller's own registry down into the nested runs. See [WithSubworkflows].
-func nestedCtx(t *testing.T, registry *Registry) context.Context {
+// runNested executes runner under a plain context, failing the test on an error. The nested runs get the
+// runner's own registry and config by inheritance; nothing is carried in the context.
+func runNested(t *testing.T, runner *Runner, inputs map[string]any) RunResult {
 	t.Helper()
 
-	return WithSubworkflows(t.Context(), registry, nil)
-}
-
-// runNested executes runner under [nestedCtx], failing the test on an error.
-func runNested(t *testing.T, runner *Runner, registry *Registry, inputs map[string]any) RunResult {
-	t.Helper()
-
-	result, err := runner.Run(nestedCtx(t, registry), inputs)
+	result, err := runner.Run(t.Context(), inputs)
 	if err != nil {
 		t.Fatalf("Run: unexpected error: %v", err)
 	}
@@ -141,7 +134,7 @@ func TestSubworkflowRunsAsANestedRun(t *testing.T) {
 	sub := subWorkflow(subURI, nil)
 	registry := testRegistry(constOutputs(object(portA, valueOne)))
 
-	result := runNested(t, mustRunner(t, outerSpec(sub, nil), registry, nil), registry, object(subIn, valueOne))
+	result := runNested(t, mustRunner(t, outerSpec(sub, nil), registry, nil), object(subIn, valueOne))
 
 	if result.Status != StatusSuccess {
 		t.Fatalf("status = %q, want success", result.Status)
@@ -159,7 +152,7 @@ func TestSubworkflowNestsTwoLevels(t *testing.T) {
 	middle := subWorkflow(midURI, inner)
 	registry := testRegistry(constOutputs(object(portA, valueOne)))
 
-	result := runNested(t, mustRunner(t, outerSpec(middle, nil), registry, nil), registry, object(subIn, valueOne))
+	result := runNested(t, mustRunner(t, outerSpec(middle, nil), registry, nil), object(subIn, valueOne))
 
 	if got := result.Outputs[portFinal]; got != valueOne {
 		t.Fatalf("outputs[%q] = %v, want %q; a value must flow through two levels", portFinal, got, valueOne)
@@ -178,7 +171,7 @@ func TestSubworkflowInheritsRequirements(t *testing.T) {
 
 	registry := NewRegistry()
 
-	result := runNested(t, mustRunner(t, outerSpec(sub, nil), registry, nil), registry, object(subIn, valueOne))
+	result := runNested(t, mustRunner(t, outerSpec(sub, nil), registry, nil), object(subIn, valueOne))
 
 	if got := result.Outputs[portFinal]; got != valueOne+"-js" {
 		t.Fatalf("outputs[%q] = %v, want %q; the nested run must inherit the outer requirements",
@@ -268,7 +261,7 @@ func TestSubworkflowSelfInvocationIsFatal(t *testing.T) {
 		spec := outerSpec(workflow, nil)
 		registry := testRegistry(constOutputs(object(portA, valueOne)))
 
-		_, err := mustRunner(t, spec, registry, nil).Run(nestedCtx(t, registry), object(subIn, valueOne))
+		_, err := mustRunner(t, spec, registry, nil).Run(t.Context(), object(subIn, valueOne))
 
 		if !errors.Is(err, ErrSubworkflowCycle) {
 			t.Fatalf("%s: error = %v, want ErrSubworkflowCycle", name, err)
@@ -299,7 +292,7 @@ func TestSubworkflowFailurePropagates(t *testing.T) {
 			})
 
 			result, err := mustRunner(t, outerSpec(sub, nil), registry, nil).
-				Run(nestedCtx(t, registry), object(subIn, valueOne))
+				Run(t.Context(), object(subIn, valueOne))
 
 			if !errors.Is(err, sentinel) {
 				t.Fatalf("error = %v, want the leaf's own error", err)
@@ -323,7 +316,7 @@ func TestSubworkflowRejectsAnUnplannableNestedRun(t *testing.T) {
 
 	registry := testRegistry(constOutputs(object(portA, valueOne)))
 
-	_, err := mustRunner(t, outerSpec(sub, nil), registry, nil).Run(nestedCtx(t, registry), object(subIn, valueOne))
+	_, err := mustRunner(t, outerSpec(sub, nil), registry, nil).Run(t.Context(), object(subIn, valueOne))
 
 	if !errors.Is(err, ErrUnknownSource) {
 		t.Fatalf("error = %v, want ErrUnknownSource", err)
@@ -353,7 +346,7 @@ func TestSubworkflowUnderScatter(t *testing.T) {
 	cfg := &Config{OutDir: "/runs/out"}
 	runner := mustRunner(t, outerSpec(sub, []string{subIn}), registry, cfg)
 
-	result := runNested(t, runner, registry, object(subIn, []any{valueOne, valueTwo}))
+	result := runNested(t, runner, object(subIn, []any{valueOne, valueTwo}))
 
 	gathered, ok := result.Outputs[portFinal].([]any)
 	if !ok || len(gathered) != 2 || gathered[0] != valueOne || gathered[1] != valueTwo {
@@ -389,7 +382,7 @@ func TestSubworkflowHonoursCancellation(t *testing.T) {
 		return PermanentFail(inner.Err())
 	})
 
-	ctx, cancel := context.WithCancel(nestedCtx(t, registry))
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	runner := mustRunner(t, outerSpec(sub, nil), registry, nil)
@@ -423,7 +416,7 @@ func suspendingNesting(t *testing.T) (*Runner, *Registry, RunResult) {
 
 	outer := mustRunner(t, outerSpec(subWorkflow(subURI, nil), nil), registry, nil)
 
-	return outer, registry, runNested(t, outer, registry, object(subIn, valueOne))
+	return outer, registry, runNested(t, outer, object(subIn, valueOne))
 }
 
 func TestSubworkflowSuspensionPropagates(t *testing.T) {
@@ -473,7 +466,7 @@ func TestSubworkflowSuspensionResumesThroughTheCaller(t *testing.T) {
 		t.Fatalf("NewRunner over the subworkflow: %v", err)
 	}
 
-	resumedInner, err := inner.Resume(nestedCtx(t, registry), nested.State, []ResumedStep{{
+	resumedInner, err := inner.Resume(t.Context(), nested.State, []ResumedStep{{
 		StepID:  subStep,
 		Status:  StatusSuccess,
 		Outputs: object(portA, valueOne),
@@ -487,7 +480,7 @@ func TestSubworkflowSuspensionResumesThroughTheCaller(t *testing.T) {
 	}
 
 	// Step three: the nested outputs are injected into the outer run as that step's outcome.
-	resumedOuter, err := outer.Resume(nestedCtx(t, registry), result.State, []ResumedStep{{
+	resumedOuter, err := outer.Resume(t.Context(), result.State, []ResumedStep{{
 		StepID:  stepNested,
 		Status:  StatusSuccess,
 		Outputs: resumedInner.Outputs,
@@ -594,57 +587,92 @@ func TestDecodeSubworkflowSuspensionRejectsRubbish(t *testing.T) {
 	}
 }
 
-func TestWithSubworkflowsCarriesTheRegistry(t *testing.T) {
+// overriding returns a function wrapping a context in WithSubworkflows(registry, cfg).
+func overriding(registry *Registry, cfg *Config) func(context.Context) context.Context {
+	return func(ctx context.Context) context.Context { return WithSubworkflows(ctx, registry, cfg) }
+}
+
+func TestNestedEnvComesFromTheDispatchingRunner(t *testing.T) {
 	t.Parallel()
 
-	// The nested workflow runs a class only the caller's registry knows about.
-	extension := &cwlcore.RawProcess{ClassIRI: string(extensionClass)}
-	extension.ID = subURI + "/" + subStep + "/run"
-	extension.Inputs = []cwlcore.OperationInputParameter{{}}
-	extension.Inputs[0].IDField = extension.ID + "/" + subIn
-	extension.Outputs = []cwlcore.OperationOutputParameter{{}}
-	extension.Outputs[0].IDField = extension.ID + "/" + portA
+	first := subWorkflow(subURI, nil)
+	parent := &Runner{registry: NewRegistry(), cfg: &Config{MaxParallel: 2}, ancestors: []cwlcore.StepContainer{first}}
+	override, overrideCfg := NewRegistry(), &Config{MaxParallel: 7}
 
-	sub := subWorkflow(subURI, extension)
-
-	registry := NewRegistry()
-	registry.Register(extensionClass, HandlerFunc(constOutputs(object(portA, valueOne))))
-
-	runner := mustRunner(t, outerSpec(sub, nil), registry, nil)
-
-	// Without the context, the nested run falls back to the built-in registry and cannot dispatch.
-	_, err := runner.Run(t.Context(), object(subIn, valueOne))
-	if !errors.Is(err, ErrNoHandler) {
-		t.Fatalf("error = %v, want ErrNoHandler without WithSubworkflows", err)
+	cases := []struct {
+		carry         func(context.Context) context.Context
+		parent        *Runner
+		wantRegistry  *Registry
+		wantCfg       *Config
+		name          string
+		wantAncestors []cwlcore.StepContainer
+	}{
+		{
+			name:          "dispatched call",
+			carry:         func(ctx context.Context) context.Context { return ctx },
+			parent:        parent,
+			wantRegistry:  parent.registry,
+			wantCfg:       parent.cfg,
+			wantAncestors: parent.ancestors,
+		},
+		{
+			name: "dispatched call, nothing overridden", carry: overriding(nil, nil), parent: parent,
+			wantRegistry: parent.registry, wantCfg: parent.cfg, wantAncestors: parent.ancestors,
+		},
+		{
+			name: "dispatched call, registry overridden", carry: overriding(override, nil),
+			parent: parent, wantRegistry: override, wantCfg: parent.cfg, wantAncestors: parent.ancestors,
+		},
+		{
+			name: "dispatched call, config overridden", carry: overriding(nil, overrideCfg),
+			parent: parent, wantRegistry: parent.registry, wantCfg: overrideCfg, wantAncestors: parent.ancestors,
+		},
+		{
+			name: "dispatched call, both overridden", carry: overriding(override, overrideCfg),
+			parent: parent, wantRegistry: override, wantCfg: overrideCfg, wantAncestors: parent.ancestors,
+		},
+		{
+			name: "hand-built call, both overridden", carry: overriding(override, overrideCfg),
+			wantRegistry: override, wantCfg: overrideCfg,
+		},
 	}
 
-	ctx := WithSubworkflows(t.Context(), registry, &Config{})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	result, err := runner.Run(ctx, object(subIn, valueOne))
-	if err != nil {
-		t.Fatalf("Run with WithSubworkflows: %v", err)
-	}
+			call := subCall(first, nil)
+			if tc.parent != nil {
+				call.nest = &callNest{parent: tc.parent}
+			}
 
-	if got := result.Outputs[portFinal]; got != valueOne {
-		t.Fatalf("outputs[%q] = %v, want the caller's own handler to have run", portFinal, got)
+			env := nestedEnv(tc.carry(t.Context()), call)
+
+			if env.registry != tc.wantRegistry || env.cfg != tc.wantCfg {
+				t.Fatalf("env = %+v, want registry %p and config %p", env, tc.wantRegistry, tc.wantCfg)
+			}
+
+			assertDeepEqual(t, "ancestors", env.ancestors, tc.wantAncestors)
+		})
 	}
 }
 
-func TestSubworkflowsFromDefaultsToTheBuiltIns(t *testing.T) {
+func TestNestedEnvOfAHandBuiltCallDefaultsToTheBuiltIns(t *testing.T) {
 	t.Parallel()
 
-	plain := subworkflowsFrom(t.Context())
-	if plain.registry == nil || plain.cfg != nil || plain.ancestors != nil {
-		t.Fatalf("env = %+v, want the built-in registry and nothing else", plain)
-	}
+	for name, ctx := range map[string]context.Context{
+		"plain context":        t.Context(),
+		"nil override":         WithSubworkflows(t.Context(), nil, nil),
+		"nil override, nested": WithSubworkflows(WithSubworkflows(t.Context(), nil, nil), nil, nil),
+	} {
+		env := nestedEnv(ctx, subCall(subWorkflow(subURI, nil), nil))
+		if env.registry == nil || env.cfg != nil || env.ancestors != nil {
+			t.Fatalf("%s: env = %+v, want the built-in registry and nothing else", name, env)
+		}
 
-	if _, found := plain.registry.Handler(Class(cwlcore.ClassWorkflow)); !found {
-		t.Fatal("the fallback registry must carry the built-ins")
-	}
-
-	// A nil registry in the context is the same fallback, not a nil dereference later.
-	if subworkflowsFrom(WithSubworkflows(t.Context(), nil, nil)).registry == nil {
-		t.Fatal("WithSubworkflows(nil) must still yield a usable registry")
+		if _, found := env.registry.Handler(Class(cwlcore.ClassWorkflow)); !found {
+			t.Fatalf("%s: the fallback registry must carry the built-ins", name)
+		}
 	}
 }
 
@@ -701,28 +729,43 @@ func TestChildConfigCarriesNoComputeChecksum(t *testing.T) {
 	}
 }
 
-func TestSubworkflowEnvDescendKeepsTheChainImmutable(t *testing.T) {
+func TestNewChildRunnerExtendsTheAncestorChain(t *testing.T) {
 	t.Parallel()
 
-	first := subWorkflow(subURI, nil)
-	second := subWorkflow(midURI, nil)
+	first, second, third := subWorkflow(subURI, nil), subWorkflow(midURI, nil), subWorkflow(innerURI, nil)
 
-	root := subworkflowEnv{registry: NewRegistry()}
-	one := root.descend(first, &Config{})
-	two := one.descend(second, &Config{})
+	// Spare capacity in the parent's chain is where an append would alias two children's chains.
+	chain := make([]cwlcore.StepContainer, 1, 4)
+	chain[0] = first
+	parent := &Runner{registry: NewRegistry(), cfg: &Config{}, ancestors: chain}
 
-	if len(root.ancestors) != 0 || len(one.ancestors) != 1 || len(two.ancestors) != 2 {
-		t.Fatalf("chains = %d, %d, %d; want each level to add exactly one",
-			len(root.ancestors), len(one.ancestors), len(two.ancestors))
+	childOf := func(sc *cwlcore.Workflow) (*Runner, error) {
+		call := subCall(sc, subworkflowScope(sc))
+		call.nest = &callNest{parent: parent}
+
+		return newChildRunner(t.Context(), call, sc)
 	}
 
-	if one.ancestors[0] != first || two.ancestors[0] != first || two.ancestors[1] != second {
-		t.Fatal("descend must append to the chain without rewriting it")
+	left, err := childOf(second)
+	if err != nil {
+		t.Fatalf("newChildRunner: %v", err)
 	}
 
-	if two.registry != root.registry {
-		t.Fatal("a nested run must dispatch through the same registry")
+	right, err := childOf(third)
+	if err != nil {
+		t.Fatalf("newChildRunner: %v", err)
 	}
+
+	assertDeepEqual(t, "parent chain", parent.ancestors, []cwlcore.StepContainer{first})
+	assertDeepEqual(t, "left chain", left.ancestors, []cwlcore.StepContainer{first, second})
+	assertDeepEqual(t, "right chain", right.ancestors, []cwlcore.StepContainer{first, third})
+
+	if left.registry != parent.registry {
+		t.Fatal("a nested run must dispatch through the registry of the runner that started it")
+	}
+
+	_, err = childOf(first)
+	assertErrorIs(t, "a workflow already in the chain", err, ErrSubworkflowCycle)
 }
 
 func TestSubworkflowPayloadIsAStableWireShape(t *testing.T) {

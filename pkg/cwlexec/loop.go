@@ -518,6 +518,7 @@ func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
 		Eval:              step.eval,
 		Logger:            l.runner.cfg.Logger,
 		NoComputeChecksum: l.runner.cfg.NoComputeChecksum,
+		nest:              &callNest{parent: l.runner},
 	}
 
 	if l.runner.registry.IsUnbudgeted(step.class) {

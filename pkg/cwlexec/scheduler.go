@@ -71,10 +71,9 @@ type Config struct {
 	// work (loop.Pending() returns nil and loop.InFlight() == 0) or on error.
 	ExecuteFunc func(loop *DispatchLoop) error
 	// MaxLoopIterations caps how many iterations one loop step may run before it fails with [ErrLoopLimit].
-	// Zero means [DefaultMaxLoopIterations]; negative means no cap. It applies to the runner's own steps.
-	// A nested run (a subworkflow, at any depth) takes its Config from the run's context, not from this
-	// runner: it gets this cap only when the context was built with [WithSubworkflows] and this Config,
-	// and [DefaultMaxLoopIterations] when the context carries no Config.
+	// Zero means [DefaultMaxLoopIterations]; negative means no cap. It applies to each loop step on its own,
+	// at every depth: a nested run (a subworkflow) inherits it, with the rest of this Config, from the
+	// runner that started it, unless [WithSubworkflows] gives nested runs a different Config.
 	MaxLoopIterations int
 }
 
@@ -101,6 +100,10 @@ type Runner struct {
 	plan     *plan
 	registry *Registry
 	cfg      *Config
+
+	// ancestors are the workflows enclosing this runner's runs, outermost first, for cycle detection. Nil
+	// for a runner a host built; set on the runner of a nested run.
+	ancestors []cwlcore.StepContainer
 }
 
 // NewRunner creates a runner, eagerly analyzing the process. Fails fast on unresolvable
@@ -142,7 +145,7 @@ func NewRunner(ctx context.Context, process cwlcore.Process, registry *Registry,
 		return nil, err
 	}
 
-	runner := &Runner{plan: analysed, registry: registry, cfg: &settings}
+	runner := &Runner{plan: analysed, registry: registry, cfg: &settings, ancestors: nil}
 
 	err = runner.bindHandlers()
 	if err != nil {

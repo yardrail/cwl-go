@@ -1,6 +1,7 @@
 package cwlexec
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,41 +25,70 @@ var ErrSubworkflowCycle = errors.New("a workflow invokes itself as a subworkflow
 
 var _ StepHandler = workflowHandler{}
 
-// subworkflowKey is the context key for [subworkflowEnv].
+// subworkflowKey is the context key for the [WithSubworkflows] override.
 type subworkflowKey struct{}
 
-// subworkflowEnv carries the registry, config, and ancestor chain for nested runs.
+// subworkflowEnv is what a nested run is built from: the registry its steps dispatch through, the config
+// [subworkflowEnv.childConfig] derives its own from, and the workflows enclosing it, for cycle detection.
 type subworkflowEnv struct {
 	registry *Registry
 	cfg      *Config
 
-	// ancestors tracks enclosing workflows for cycle detection.
+	// ancestors are the workflows enclosing the nested run, outermost first.
 	ancestors []cwlcore.StepContainer
 }
 
-// WithSubworkflows makes the registry and config available to nested Workflow runs.
-// Nil registry means [NewRegistry]; nil cfg means zero [Config].
+// WithSubworkflows overrides what nested Workflow runs inherit. A nested run normally takes its registry
+// and config from the runner whose step started it, at every depth. A non-nil registry or cfg carried by
+// the context replaces that one, and a nil one leaves it inherited.
+//
+// It is read from the context a step handler is executed with, so under [Config.ExecuteFunc] it applies
+// only if the host passes it on to [StepInvocation.Run]. It is not needed for nested runs to see the
+// runner's registry and config; use it to give them different ones.
 func WithSubworkflows(ctx context.Context, registry *Registry, cfg *Config) context.Context {
 	return context.WithValue(ctx, subworkflowKey{}, subworkflowEnv{registry: registry, cfg: cfg, ancestors: nil})
 }
 
-// subworkflowsFrom reads the nested-run environment from ctx.
-func subworkflowsFrom(ctx context.Context) subworkflowEnv {
-	env, carried := ctx.Value(subworkflowKey{}).(subworkflowEnv)
+// nestedEnv is where the nested run of call comes from: the runner that dispatched call, with its registry
+// and config each replaced by a [WithSubworkflows] override when ctx carries one. A call the scheduler did
+// not build has no runner behind it and falls back to the override, then to the built-in registry and the
+// zero [Config].
+func nestedEnv(ctx context.Context, call *StepCall) subworkflowEnv {
+	env := subworkflowEnv{registry: nil, cfg: nil, ancestors: nil}
 
-	if !carried || env.registry == nil {
+	if call.nest != nil && call.nest.parent != nil {
+		parent := call.nest.parent
+		env = subworkflowEnv{registry: parent.registry, cfg: parent.cfg, ancestors: parent.ancestors}
+	}
+
+	if override, carried := ctx.Value(subworkflowKey{}).(subworkflowEnv); carried {
+		env.registry = cmp.Or(override.registry, env.registry)
+		env.cfg = cmp.Or(override.cfg, env.cfg)
+	}
+
+	if env.registry == nil {
 		env.registry = NewRegistry()
 	}
 
 	return env
 }
 
-// descend returns the environment one nesting level deeper, with workflow added to ancestors.
-func (e subworkflowEnv) descend(sc cwlcore.StepContainer, cfg *Config) subworkflowEnv {
-	ancestors := make([]cwlcore.StepContainer, 0, len(e.ancestors)+1)
-	ancestors = append(ancestors, e.ancestors...)
+// newChildRunner builds the runner for the nested run of call, which runs sc: requirements inherited from
+// the call's scope, registry and config from [nestedEnv], and the ancestor chain extended by sc.
+func newChildRunner(ctx context.Context, call *StepCall, sc cwlcore.StepContainer) (*Runner, error) {
+	env := nestedEnv(ctx, call)
+	if slices.Contains(env.ancestors, sc) {
+		return nil, fmt.Errorf("%w: %s", ErrSubworkflowCycle, describe(call))
+	}
 
-	return subworkflowEnv{registry: e.registry, cfg: cfg, ancestors: append(ancestors, sc)}
+	child, err := NewRunner(ctx, inheritRequirements(sc, call.Requirements), env.registry, env.childConfig(call))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", describe(call), err)
+	}
+
+	child.ancestors = append(slices.Clip(env.ancestors), sc)
+
+	return child, nil
 }
 
 // childConfig derives config for a nested run, overriding OutDir, TmpDirPrefix, Logger, and Containers
@@ -122,23 +152,14 @@ func runSubworkflow(ctx context.Context, call *StepCall) (Result, error) {
 			ErrRequirementNotInScope, describe(call), cwlcore.ClassSubworkflowFeatureRequirement))
 	}
 
-	env := subworkflowsFrom(ctx)
-	if slices.Contains(env.ancestors, sc) {
-		return PermanentFail(fmt.Errorf("%w: %s", ErrSubworkflowCycle, describe(call)))
-	}
-
-	cfg := env.childConfig(call)
-
-	child, err := NewRunner(ctx, inheritRequirements(sc, call.Requirements), env.registry, cfg)
+	child, err := newChildRunner(ctx, call, sc)
 	if err != nil {
-		return PermanentFail(fmt.Errorf("%s: %w", describe(call), err))
+		return PermanentFail(err)
 	}
 
-	call.Log().Debug("running subworkflow", "step", call.StepID, "workflow", sc.Base().ID, "dir", cfg.OutDir)
+	call.Log().Debug("running subworkflow", "step", call.StepID, "workflow", sc.Base().ID, "dir", child.cfg.OutDir)
 
-	nested := context.WithValue(ctx, subworkflowKey{}, env.descend(sc, cfg))
-
-	run, err := child.Run(nested, call.Inputs)
+	run, err := child.Run(ctx, call.Inputs)
 
 	return subResult(call, run, err)
 }

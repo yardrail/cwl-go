@@ -285,8 +285,11 @@ func TestNewRunnerRejectsASubworkflowWithoutItsRequirement(t *testing.T) {
 }
 
 // unknownRequirement is an extension requirement class this engine cannot honour.
+// telepathyClass is the extension requirement class unknownRequirement declares.
+const telepathyClass = "ex:Telepathy"
+
 func unknownRequirement() []cwlcore.ProcessRequirement {
-	return []cwlcore.ProcessRequirement{&cwlcore.RawRequirement{ClassIRI: "ex:Telepathy"}}
+	return []cwlcore.ProcessRequirement{&cwlcore.RawRequirement{ClassIRI: telepathyClass}}
 }
 
 func TestNewRunnerFailsClosedOnAnUnknownRequirement(t *testing.T) {
@@ -331,7 +334,7 @@ func TestNewRunnerAcceptsAVouchedForExtensionRequirement(t *testing.T) {
 		outputs: []outSpec{{name: portFinal, sources: []string{"s1/" + portA}}},
 	}
 
-	cfg := &Config{AllowRequirements: map[string]bool{"ex:Telepathy": true}}
+	cfg := &Config{AllowRequirements: map[string]bool{telepathyClass: true}}
 	runner := mustRunner(t, &spec, testRegistry(constOutputs(object(portA, "ok"))), cfg)
 
 	assertDeepEqual(t, "outputs", mustRun(t, runner, nil).Outputs, object(portFinal, "ok"))

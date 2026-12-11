@@ -188,3 +188,92 @@ func TestStepInvocationPath(t *testing.T) {
 		"nested[1]/inner#1/inner",
 	})
 }
+
+// TestScheduledCallsShareNoParent pins that the calls one nested run dispatches do not share the memory of
+// their Parent: a handler that edits its own call's Parent must not change a sibling's address.
+func TestScheduledCallsShareNoParent(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu         sync.Mutex
+		besidePath []string
+	)
+
+	registry := testRegistry(func(_ context.Context, call *StepCall) (Result, error) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		if call.StepID == subStep {
+			call.Parent[0].StepID = "corrupted"
+			call.Parent[0].ScatterIndex[0] = 99
+		} else {
+			besidePath = append(besidePath, call.Path().String())
+		}
+
+		return Success(object(portA, call.Inputs[subIn]))
+	})
+
+	// The serial executor, inherited by the nested runs, runs subStep before beside within each nested run,
+	// after both calls were built.
+	runner := mustRunner(
+		t,
+		outerSpec(besideWorkflow(), []string{subIn}),
+		registry,
+		&Config{ExecuteFunc: serialExecutor()},
+	)
+	_ = mustRun(t, runner, object(subIn, list(valueOne, valueTwo)))
+
+	slices.Sort(besidePath)
+	assertDeepEqual(t, "paths of the sibling steps", besidePath, []string{"nested[0]/beside", "nested[1]/beside"})
+}
+
+// TestStepInvocationPathSharesNoMemory pins that editing the path StepInvocation.Path returned changes
+// neither the invocation's next answer nor the address its call carries.
+func TestStepInvocationPathSharesNoMemory(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu       sync.Mutex
+		repeated []string
+		seen     []string
+	)
+
+	executor := func(loop *DispatchLoop) error {
+		for {
+			pending := loop.Pending()
+			if len(pending) == 0 && loop.InFlight() == 0 {
+				return nil
+			}
+
+			for _, invocation := range pending {
+				edited := invocation.Path()
+				edited[0].StepID = "corrupted"
+				edited[0].ScatterIndex[0] = 99
+
+				mu.Lock()
+
+				repeated = append(repeated, invocation.Path().String())
+
+				mu.Unlock()
+
+				result, err := invocation.Run(context.Background())
+				loop.Complete(invocation.ID(), result, err)
+			}
+		}
+	}
+
+	registry := testRegistry(func(_ context.Context, call *StepCall) (Result, error) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		seen = append(seen, call.Path().String())
+
+		return Success(object(portA, call.Inputs[portIn]))
+	})
+
+	runner := mustRunner(t, scatterOverInput(), registry, &Config{ExecuteFunc: executor})
+	_ = mustRun(t, runner, object("xs", list("a", "b")))
+
+	assertDeepEqual(t, "Path after editing an earlier result", repeated, []string{"fan[0]", "fan[1]"})
+	assertDeepEqual(t, "call paths", seen, []string{"fan[0]", "fan[1]"})
+}

@@ -99,6 +99,15 @@ type callNest struct {
 	// parent is the runner that dispatched the call. A nested run inherits its registry, config and
 	// ancestor chain.
 	parent *Runner
+	// address is the invocation's own address within the parent's run, as the engine recorded it. With
+	// the parent's path it names a nested run, whatever a handler has done to the exported fields.
+	address StepAddress
+}
+
+// path is the engine's address for the call: the dispatching runner's path followed by the call's own
+// address within that run. It shares no memory with either.
+func (n *callNest) path() StepPath {
+	return append(n.parent.path.clone(), StepPath{n.address}.clone()...)
 }
 
 // StepHandler executes one invocation of a process class. Must be safe for concurrent use.
@@ -173,9 +182,11 @@ func (c *StepCall) Address() StepAddress {
 	return StepAddress{StepID: c.StepID, ScatterIndex: slices.Clone(c.ScatterIndex), Iteration: c.Iteration}
 }
 
-// Path is the call's full address: [StepCall.Parent] followed by [StepCall.Address]. It is unique among the
-// invocations of a run and all the runs nested in it, so a host can key events, logs and per-step resources
-// by it, as JSON or as [StepPath.String]. The result shares no memory with the call.
+// Path is the call's full address: [StepCall.Parent] followed by [StepCall.Address]. For calls the engine
+// built it is unique among the invocations of a run and all the runs the engine nested in it, so a host can
+// key events, logs and per-step resources by it, as JSON or as [StepPath.String]. A runner a host builds
+// itself, inside a handler or not, starts again from an empty Parent. The result shares no memory with the
+// call.
 func (c *StepCall) Path() StepPath {
 	return append(c.Parent.clone(), c.Address())
 }

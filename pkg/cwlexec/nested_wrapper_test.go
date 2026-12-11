@@ -3,6 +3,8 @@ package cwlexec
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -11,6 +13,9 @@ import (
 
 // errRunaway is what the wrapping fixtures fail with when nesting goes deeper than any fixture needs.
 var errRunaway = errors.New("runaway recursion")
+
+// wrapperStepID is the step ID the path fixtures' wrappers put on the call they forward.
+const wrapperStepID = "moved"
 
 // maxFixtureDepth bounds how many nested runs a wrapping fixture lets the built-in handler start.
 const maxFixtureDepth = 50
@@ -86,6 +91,73 @@ func TestRebuildingWrapperStillDetectsCycles(t *testing.T) {
 			if !errors.Is(err, ErrSubworkflowCycle) {
 				t.Fatalf("error = %v, want ErrSubworkflowCycle", err)
 			}
+		})
+	}
+}
+
+// TestNestedPathComesFromTheEngine pins that the address of a nested run comes from the engine's own record
+// of the invocation, not from the StepCall fields a wrapper around the Workflow handler can change.
+func TestNestedPathComesFromTheEngine(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		forward   func(*StepCall) *StepCall
+		name      string
+		wantPaths []string
+	}{
+		{
+			name: "renamed step, changed index, dropped parent",
+			forward: func(call *StepCall) *StepCall {
+				copied := *call
+				copied.StepID, copied.ScatterIndex, copied.Iteration = wrapperStepID, []int{7}, 3
+				copied.Parent = StepPath{{StepID: "elsewhere"}}
+
+				return &copied
+			},
+			wantPaths: []string{"nested[0]/inner", "nested[1]/inner"},
+		},
+		{
+			// Without the engine's link the call is all there is: its fields name the nested run.
+			name: "rebuilt call",
+			forward: func(call *StepCall) *StepCall {
+				rebuilt := rebuildCall(call)
+				rebuilt.StepID = wrapperStepID
+
+				return rebuilt
+			},
+			wantPaths: []string{wrapperStepID + "[0]/inner", wrapperStepID + "[1]/inner"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				mu    sync.Mutex
+				paths []string
+			)
+
+			registry := testRegistry(func(_ context.Context, call *StepCall) (Result, error) {
+				mu.Lock()
+				defer mu.Unlock()
+
+				paths = append(paths, call.Path().String())
+
+				return Success(object(portA, call.Inputs[subIn]))
+			})
+			wrapWorkflowHandler(registry, tc.forward)
+
+			// The override hands the registry to the nested runs of the rebuilt call too, which has no runner.
+			runner := mustRunner(t, outerSpec(subWorkflow(subURI, nil), []string{subIn}), registry, nil)
+
+			_, err := runner.Run(WithSubworkflows(t.Context(), registry, nil), object(subIn, list(valueOne, valueTwo)))
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			slices.Sort(paths)
+			assertDeepEqual(t, "leaf paths", paths, tc.wantPaths)
 		})
 	}
 }

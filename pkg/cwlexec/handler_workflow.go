@@ -43,12 +43,19 @@ type subworkflowEnv struct {
 
 // WithSubworkflows overrides what nested Workflow runs inherit. A nested run normally takes its registry
 // and config from the runner whose step started it, at every depth. A non-nil registry or cfg carried by
-// the context replaces that one, and a nil one leaves it inherited.
+// the context replaces that one, and a nil one leaves it inherited. Calls layered on one context compose
+// field by field: the innermost non-nil registry and the innermost non-nil cfg apply.
 //
 // It is read from the context a step handler is executed with, so under [Config.ExecuteFunc] it applies
 // only if the host passes it on to [StepInvocation.Run]. It is not needed for nested runs to see the
 // runner's registry and config; use it to give them different ones.
 func WithSubworkflows(ctx context.Context, registry *Registry, cfg *Config) context.Context {
+	// Layered calls compose per field: a nil one keeps what an outer call on ctx set.
+	if outer, carried := ctx.Value(subworkflowKey{}).(subworkflowEnv); carried {
+		registry = cmp.Or(registry, outer.registry)
+		cfg = cmp.Or(cfg, outer.cfg)
+	}
+
 	return context.WithValue(ctx, subworkflowKey{}, subworkflowEnv{registry: registry, cfg: cfg, ancestors: nil})
 }
 

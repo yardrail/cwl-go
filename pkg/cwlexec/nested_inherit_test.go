@@ -231,7 +231,8 @@ func TestNestedRunWithoutItsRunnersAllowanceFails(t *testing.T) {
 }
 
 // TestWithSubworkflowsOverridesOnlyWhatItCarries pins WithSubworkflows as a per-field override: a registry
-// it carries replaces the runner's, a nil one leaves it, and the same for the config.
+// it carries replaces the runner's, a nil one leaves it, and the same for the config. Layered calls compose
+// field by field, the innermost non-nil value winning.
 func TestWithSubworkflowsOverridesOnlyWhatItCarries(t *testing.T) {
 	t.Parallel()
 
@@ -265,6 +266,27 @@ func TestWithSubworkflowsOverridesOnlyWhatItCarries(t *testing.T) {
 				return WithSubworkflows(ctx, nil, &Config{JSTimeSource: time.Now})
 			},
 			wantFinal: fromRunner + ":" + time.Now().UTC().Format("2006"),
+		},
+		{
+			name: "config over registry",
+			carry: func(ctx context.Context) context.Context {
+				return WithSubworkflows(WithSubworkflows(ctx, override, nil), nil, &Config{JSTimeSource: time.Now})
+			},
+			wantFinal: fromOverride + ":" + time.Now().UTC().Format("2006"),
+		},
+		{
+			name: "registry over config",
+			carry: func(ctx context.Context) context.Context {
+				return WithSubworkflows(WithSubworkflows(ctx, nil, &Config{JSTimeSource: time.Now}), override, nil)
+			},
+			wantFinal: fromOverride + ":" + time.Now().UTC().Format("2006"),
+		},
+		{
+			name: "inner registry wins",
+			carry: func(ctx context.Context) context.Context {
+				return WithSubworkflows(WithSubworkflows(ctx, answer("outer"), nil), override, nil)
+			},
+			wantFinal: fromOverride + ":" + fixedNow.Format("2006"),
 		},
 	}
 

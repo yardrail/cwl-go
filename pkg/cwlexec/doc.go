@@ -25,11 +25,7 @@
 //
 // Under [Config.ExecuteFunc], every run calls ExecuteFunc once, nested runs included: a nested run calls
 // it from inside the invocation of its subworkflow step, so the host's dispatch loops nest.
-// [DispatchLoop.Context] is the context the loop's run was started with, the [Runner.Run] or
-// [Runner.Resume] context at the top level and the enclosing [StepInvocation]'s context for a nested
-// run, and [StepInvocation.Path] names each invocation. A host that schedules invocations itself, as
-// coroutines on a deterministic scheduler for instance, must spawn and block on the scheduler that
-// context identifies, falling back to its root one when the context carries none.
+// [StepInvocation.Path] names each invocation; [StepInvocation.ID] is unique within one loop only.
 //
 // When a nested run suspends, its subworkflow step suspends with [SubworkflowTag], carrying the nested
 // run's state in the payload (see [DecodeSubworkflowSuspension]).

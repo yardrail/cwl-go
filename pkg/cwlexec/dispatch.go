@@ -12,7 +12,9 @@ type StepInvocation struct {
 	complete func(Result, error)
 }
 
-// ID returns the invocation's opaque identifier, passed back to Complete.
+// ID returns the invocation's identifier, the handle to pass back to [DispatchLoop.Complete]. It is unique
+// among the invocations of one DispatchLoop only, and numbering starts again for every loop (every Run and
+// Resume, and every nested run's own loop). Use [StepInvocation.Path] as a durable key.
 func (inv StepInvocation) ID() int { return inv.id }
 
 // Path returns the invocation's full address, the [StepCall.Path] of the call it runs, for hosts that name
@@ -29,19 +31,10 @@ func (inv StepInvocation) Run(ctx context.Context) (Result, error) { return inv.
 // execution loop. The caller calls Pending to get dispatchable work, runs
 // each StepInvocation however it likes, and feeds results back via Complete.
 type DispatchLoop struct {
-	// ctx is the context the run was started with; see [DispatchLoop.Context].
-	ctx        context.Context
 	l          *runLoop
 	dispatched []StepInvocation
 	nextID     int
 }
-
-// Context returns the context the run this loop drives was started with: the one given to [Runner.Run] or
-// [Runner.Resume] for a top-level run, and, for a nested run (a subworkflow step's), the one its enclosing
-// [StepInvocation] was run with. A nested run inherits [Config.ExecuteFunc] and calls it from inside that
-// invocation, so calls nest. A host that schedules invocations itself (coroutines, fibers) must spawn and
-// block on the scheduler this context identifies, falling back to its root one when it carries none.
-func (d *DispatchLoop) Context() context.Context { return d.ctx }
 
 // Pending returns invocations that are ready to dispatch, respecting
 // MaxParallel. Returns nil when nothing is ready. The caller must dispatch

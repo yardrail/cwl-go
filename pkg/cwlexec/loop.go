@@ -56,7 +56,7 @@ func (l *runLoop) run(ctx context.Context) (RunResult, error) {
 
 	var err error
 	if l.runner.cfg.ExecuteFunc != nil {
-		err = l.runner.cfg.ExecuteFunc(&DispatchLoop{ctx: ctx, l: l, dispatched: nil, nextID: 0})
+		err = l.runner.cfg.ExecuteFunc(&DispatchLoop{l: l, dispatched: nil, nextID: 0})
 	} else {
 		err = l.execute(ctx)
 	}

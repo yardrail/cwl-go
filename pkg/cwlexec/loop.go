@@ -508,6 +508,7 @@ func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
 		Inputs:            projectDeclaredInputs(step, job.inputs),
 		ScatterIndex:      job.index,
 		Iteration:         job.iteration,
+		Parent:            l.runner.path.clone(),
 		Requirements:      step.scope,
 		Resources:         Resources{Cores: 0, RAMMiB: 0, TmpDirMiB: 0, OutDirMiB: 0},
 		ContainerExecutor: l.runner.cfg.ContainerExecutor,

@@ -74,7 +74,8 @@ func nestedEnv(ctx context.Context, call *StepCall) subworkflowEnv {
 }
 
 // newChildRunner builds the runner for the nested run of call, which runs sc: requirements inherited from
-// the call's scope, registry and config from [nestedEnv], and the ancestor chain extended by sc.
+// the call's scope, registry and config from [nestedEnv], the ancestor chain extended by sc, and the call's
+// path as the parent of every call the nested run dispatches.
 func newChildRunner(ctx context.Context, call *StepCall, sc cwlcore.StepContainer) (*Runner, error) {
 	env := nestedEnv(ctx, call)
 	if slices.Contains(env.ancestors, sc) {
@@ -87,6 +88,7 @@ func newChildRunner(ctx context.Context, call *StepCall, sc cwlcore.StepContaine
 	}
 
 	child.ancestors = append(slices.Clip(env.ancestors), sc)
+	child.path = call.Path()
 
 	return child, nil
 }

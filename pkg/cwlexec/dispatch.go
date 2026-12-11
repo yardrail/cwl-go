@@ -6,6 +6,7 @@ import "context"
 // run it (goroutine, coroutine, synchronously) and feeds the result back via
 // [DispatchLoop.Complete].
 type StepInvocation struct {
+	path     StepPath
 	id       int
 	fn       func(context.Context) (Result, error)
 	complete func(Result, error)
@@ -13,6 +14,10 @@ type StepInvocation struct {
 
 // ID returns the invocation's opaque identifier, passed back to Complete.
 func (inv StepInvocation) ID() int { return inv.id }
+
+// Path returns the invocation's full address, the [StepCall.Path] of the call it runs, for hosts that name
+// units of work after it. The result shares no memory with the invocation.
+func (inv StepInvocation) Path() StepPath { return inv.path.clone() }
 
 // Run executes the step handler with the given context and returns its result.
 // The context is passed through to the handler's Execute method, allowing the
@@ -94,14 +99,15 @@ func (d *DispatchLoop) buildInvocation(
 			result: Result{Status: "", Outputs: nil, Suspension: nil, Process: nil}, err: err,
 		})
 
-		return StepInvocation{id: 0, fn: nil, complete: nil}, false
+		return StepInvocation{path: nil, id: 0, fn: nil, complete: nil}, false
 	}
 
 	job.dispatched = true
 	d.l.running++
 
 	inv := StepInvocation{
-		id: d.nextID,
+		path: call.Path(),
+		id:   d.nextID,
 		fn: func(ctx context.Context) (Result, error) {
 			return step.handler.Execute(ctx, call)
 		},

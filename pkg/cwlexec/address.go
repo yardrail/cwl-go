@@ -92,6 +92,21 @@ func (p StepPath) Equal(other StepPath) bool {
 	})
 }
 
+// clone returns a copy of the path that shares no memory with it.
+func (p StepPath) clone() StepPath {
+	if p == nil {
+		return nil
+	}
+
+	copied := make(StepPath, 0, len(p))
+	for _, address := range p {
+		address.ScatterIndex = slices.Clone(address.ScatterIndex)
+		copied = append(copied, address)
+	}
+
+	return copied
+}
+
 // ParseStepPath is the inverse of [StepPath.String]. The empty string is the empty (nil) path. The grammar
 // is strict, so every path has exactly one string form:
 //

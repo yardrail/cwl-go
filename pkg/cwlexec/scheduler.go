@@ -104,6 +104,9 @@ type Runner struct {
 	// ancestors are the workflows enclosing this runner's runs, outermost first, for cycle detection. Nil
 	// for a runner a host built; set on the runner of a nested run.
 	ancestors []cwlcore.StepContainer
+	// path is the address of the subworkflow-step invocation this runner's runs are nested under: the
+	// [StepCall.Parent] of every call they dispatch. Nil for a runner a host built.
+	path StepPath
 }
 
 // NewRunner creates a runner, eagerly analyzing the process. Fails fast on unresolvable
@@ -145,7 +148,7 @@ func NewRunner(ctx context.Context, process cwlcore.Process, registry *Registry,
 		return nil, err
 	}
 
-	runner := &Runner{plan: analysed, registry: registry, cfg: &settings, ancestors: nil}
+	runner := &Runner{plan: analysed, registry: registry, cfg: &settings, ancestors: nil, path: nil}
 
 	err = runner.bindHandlers()
 	if err != nil {

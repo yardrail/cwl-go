@@ -88,7 +88,7 @@ func TestLoopOverSubworkflowSuspendsPerIteration(t *testing.T) {
 	})
 
 	outer := mustRunner(t, nestedLoopSpec(cwlcore.LoopAllIterations), registry, nil)
-	suspended := runNested(t, outer, registry, object(subIn, int64(1)))
+	suspended := runNested(t, outer, object(subIn, int64(1)))
 
 	if suspended.Status != StatusSuspended || len(suspended.Suspensions) != 1 {
 		t.Fatalf("result = %+v, want one suspension", suspended)
@@ -102,7 +102,7 @@ func TestLoopOverSubworkflowSuspendsPerIteration(t *testing.T) {
 	outputs := resumeNestedLeaf(t, registry, waiting.Payload)
 
 	// The nested outputs are injected into the outer run as iteration 2's outcome.
-	result, err := outer.Resume(nestedCtx(t, registry), roundTrip(t, suspended.State), []ResumedStep{{
+	result, err := outer.Resume(t.Context(), roundTrip(t, suspended.State), []ResumedStep{{
 		StepID: stepNested, Iteration: 2, Status: StatusSuccess, Outputs: outputs,
 	}})
 	if err != nil {
@@ -134,7 +134,7 @@ func resumeNestedLeaf(t *testing.T, registry *Registry, payload []byte) map[stri
 		t.Fatalf("NewRunner over the subworkflow: %v", err)
 	}
 
-	resumed, err := inner.Resume(context.WithoutCancel(nestedCtx(t, registry)), nested.State, []ResumedStep{{
+	resumed, err := inner.Resume(context.WithoutCancel(t.Context()), nested.State, []ResumedStep{{
 		StepID: subStep, Status: StatusSuccess, Outputs: object(portA, int64(3)),
 	}})
 	if err != nil || resumed.Status != StatusSuccess {
@@ -156,24 +156,46 @@ func leafInputs(log *callLog) []any {
 	return seen
 }
 
-// TestNestedLoopLimitComesFromTheContext pins where a nested run's Config, MaxLoopIterations included,
-// comes from: the config the run's context carries (see WithSubworkflows), not the outer runner's own.
-func TestNestedLoopLimitComesFromTheContext(t *testing.T) {
-	t.Parallel()
-
-	sub := subWorkflow(subURI, nil)
+// endlessLoopWorkflow is subWorkflow(base, nil) with its step looping while true: x <- a.
+func endlessLoopWorkflow(base string) *cwlcore.Workflow {
+	sub := subWorkflow(base, nil)
 	sub.Steps[0].Loop = whileLoop(whenAlways, "", cwlcore.LoopInput{
-		ID:     subURI + "/" + subStep + "/" + subIn,
-		Source: []string{subURI + "/" + subStep + "/" + portA},
+		ID:     base + "/" + subStep + "/" + subIn,
+		Source: []string{base + "/" + subStep + "/" + portA},
 	})
 
+	return sub
+}
+
+// TestNestedLoopLimitIsInherited pins where a nested run's MaxLoopIterations comes from: the runner that
+// started it, at any depth, unless the context overrides the nested config with WithSubworkflows.
+func TestNestedLoopLimitIsInherited(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
-		carried   *Config
+		carried   func(*Registry) context.Context
+		sub       *cwlcore.Workflow
 		name      string
 		wantCalls int
 	}{
-		{name: "context carries no config", carried: nil, wantCalls: DefaultMaxLoopIterations},
-		{name: "context carries the runner's config", carried: &Config{MaxLoopIterations: 3}, wantCalls: 3},
+		{name: "plain context", sub: endlessLoopWorkflow(subURI), wantCalls: 3},
+		{
+			name: "registry-only override", sub: endlessLoopWorkflow(subURI), wantCalls: 3,
+			carried: func(registry *Registry) context.Context { return WithSubworkflows(t.Context(), registry, nil) },
+		},
+		{
+			name: "config override", sub: endlessLoopWorkflow(subURI), wantCalls: 5,
+			carried: func(registry *Registry) context.Context {
+				return WithSubworkflows(t.Context(), registry, &Config{MaxLoopIterations: 5})
+			},
+		},
+		{
+			name:      "config override without a cap",
+			sub:       endlessLoopWorkflow(subURI),
+			wantCalls: DefaultMaxLoopIterations,
+			carried:   func(*Registry) context.Context { return WithSubworkflows(t.Context(), nil, &Config{}) },
+		},
+		{name: "two levels down", sub: subWorkflow(midURI, endlessLoopWorkflow(innerURI)), wantCalls: 3},
 	}
 
 	for _, tc := range cases {
@@ -182,9 +204,14 @@ func TestNestedLoopLimitComesFromTheContext(t *testing.T) {
 
 			log := &callLog{}
 			registry := logged(log, leafCountUp)
-			outer := mustRunner(t, outerSpec(sub, nil), registry, &Config{MaxLoopIterations: 3})
+			outer := mustRunner(t, outerSpec(tc.sub, nil), registry, &Config{MaxLoopIterations: 3})
 
-			_, err := outer.Run(WithSubworkflows(t.Context(), registry, tc.carried), object(subIn, int64(1)))
+			ctx := t.Context()
+			if tc.carried != nil {
+				ctx = tc.carried(registry)
+			}
+
+			_, err := outer.Run(ctx, object(subIn, int64(1)))
 			assertErrorIs(t, "Run", err, ErrLoopLimit)
 			assertInt(t, "leaf calls", len(log.of(subStep)), tc.wantCalls)
 		})

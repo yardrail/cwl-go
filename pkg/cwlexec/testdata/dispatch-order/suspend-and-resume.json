@@ -1,0 +1,6 @@
+{"segments": [
+    {"batches": [["fork"], ["left", "right"]], "suspensions": ["left", "right"],
+     "state": {"inputs":{"x":"seed"},"steps":{"fork":{"outputs":{"a":"seed/fork"},"status":"success","jobs":[{"outputs":{"a":"seed/fork"},"status":"success"}],"started":true},"join":{},"left":{"jobs":[{"suspension":{"stepId":"left","token":"left","payload":"bGVmdA=="},"status":"suspended"}],"started":true},"right":{"jobs":[{"suspension":{"stepId":"right","token":"right","payload":"cmlnaHQ="},"status":"suspended"}],"started":true}},"version":1}},
+    {"batches": [["join"]], "suspensions": null,
+     "state": {"inputs":{"x":"seed"},"steps":{"fork":{"outputs":{"a":"seed/fork"},"status":"success","jobs":[{"outputs":{"a":"seed/fork"},"status":"success"}],"started":true},"join":{"outputs":{"a":"L+R"},"status":"success","jobs":[{"outputs":{"a":"L+R"},"status":"success"}],"started":true},"left":{"outputs":{"a":"L"},"status":"success","jobs":[{"outputs":{"a":"L"},"status":"success"}],"started":true},"right":{"outputs":{"a":"R"},"status":"success","jobs":[{"outputs":{"a":"R"},"status":"success"}],"started":true}},"version":1}}
+]}

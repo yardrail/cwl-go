@@ -1,12 +1,26 @@
 package cwlexec
 
-import "github.com/yardrail/cwl-go/pkg/cwlcore"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/yardrail/cwl-go/pkg/cwlcore"
+)
+
+// ErrWorkflowHandler reports a handler offered for steps that run a Workflow. The engine runs those itself,
+// inside the run's dispatch loop, so no handler can be registered for the Workflow class, and [NewRunner]
+// rejects a document in which a step at any depth runs a workflow of an extension class that has a handler.
+// A registry [WithSubworkflows] gives nested runs is checked when a nested run is started.
+var ErrWorkflowHandler = errors.New("subworkflow steps are run by the engine and take no handler")
 
 // registration is one class's entry in a [Registry].
 type registration struct {
 	handler    StepHandler
 	unbudgeted bool
 }
+
+// errRegisterMisuse is what [Registry.Register] panics with, wrapped, on an empty class or a nil handler.
+var errRegisterMisuse = errors.New("cwlexec: invalid Register call")
 
 // RegisterOption configures one class registration. See [Unbudgeted].
 type RegisterOption func(*registration)
@@ -23,26 +37,32 @@ type Registry struct {
 	entries map[Class]registration
 }
 
-// NewRegistry returns a Registry with built-in handlers for the four core CWL classes.
+// NewRegistry returns a Registry with built-in handlers for ExpressionTool, Operation and CommandLineTool.
+// Steps that run a Workflow need none: the engine runs them.
 func NewRegistry() *Registry {
 	registry := &Registry{entries: nil}
 
 	registry.Register(Class(cwlcore.ClassExpressionTool), expressionToolHandler{})
 	registry.Register(Class(cwlcore.ClassOperation), operationHandler{})
 	registry.Register(Class(cwlcore.ClassCommandLineTool), commandLineToolPlaceholder())
-	registry.Register(Class(cwlcore.ClassWorkflow), workflowPlaceholder())
 
 	return registry
 }
 
-// Register binds a handler to a class, replacing any existing binding. Panics on empty class or nil handler.
+// Register binds a handler to a class, replacing any existing binding. Panics on an empty class or a nil
+// handler, and on the Workflow class; every panic value is an error, which for the Workflow class wraps
+// [ErrWorkflowHandler].
 func (r *Registry) Register(class Class, handler StepHandler, opts ...RegisterOption) {
 	if class == "" {
-		panic("cwlexec: Register called with an empty process class")
+		panic(fmt.Errorf("%w: empty process class", errRegisterMisuse))
+	}
+
+	if class == Class(cwlcore.ClassWorkflow) {
+		panic(fmt.Errorf("cwlexec: Register called for class %s: %w", class, ErrWorkflowHandler))
 	}
 
 	if handler == nil {
-		panic("cwlexec: Register called with a nil handler for class " + string(class))
+		panic(fmt.Errorf("%w: nil handler for class %s", errRegisterMisuse, class))
 	}
 
 	entry := registration{handler: handler, unbudgeted: false}

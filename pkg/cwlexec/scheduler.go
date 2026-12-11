@@ -49,8 +49,10 @@ type Config struct {
 	// JSGlobals are host values and Go functions defined in every JavaScript expression.
 	JSGlobals map[string]any
 	// JSTimeSource is the clock behind JavaScript Date. Nil means the system clock.
-	JSTimeSource        func() time.Time
-	MaxParallel         int  // Max concurrent handlers; 0 = unbounded.
+	JSTimeSource func() time.Time
+	// MaxParallel caps the invocations in flight across the whole run, nested runs included; 0 = unbounded.
+	// Only the top-level runner's value applies.
+	MaxParallel         int
 	LenientRequirements bool // Bypass unknown-requirement gate.
 	// NoComputeChecksum stops the runner reading a step's output files to hash them: File.checksum is
 	// left unset (it is optional in CWL) and File.size comes from the file's metadata, one Stat or the
@@ -69,12 +71,16 @@ type Config struct {
 	// call loop.Pending() to get ready work, run each invocation, and feed
 	// results back via loop.Complete(). It returns when there is no more
 	// work (loop.Pending() returns nil and loop.InFlight() == 0) or on error.
+	// It is called once per Run or Resume, nested runs included, and is only
+	// handed invocations that run a step handler: steps that run a workflow
+	// are run by the loop itself. Only the top-level runner's value applies.
+	// Once the Run or Resume context is cancelled, Pending hands out nothing
+	// more, and the run ends with the context's error when ExecuteFunc returns.
 	ExecuteFunc func(loop *DispatchLoop) error
 	// MaxLoopIterations caps how many iterations one loop step may run before it fails with [ErrLoopLimit].
-	// Zero means [DefaultMaxLoopIterations]; negative means no cap. It applies to the runner's own steps.
-	// A nested run (a subworkflow, at any depth) takes its Config from the run's context, not from this
-	// runner: it gets this cap only when the context was built with [WithSubworkflows] and this Config,
-	// and [DefaultMaxLoopIterations] when the context carries no Config.
+	// Zero means [DefaultMaxLoopIterations]; negative means no cap. It applies to each loop step on its own,
+	// at every depth: a nested run (a subworkflow) inherits it, with the rest of this Config, from the
+	// runner that started it, unless [WithSubworkflows] gives nested runs a different Config.
 	MaxLoopIterations int
 }
 
@@ -101,6 +107,13 @@ type Runner struct {
 	plan     *plan
 	registry *Registry
 	cfg      *Config
+
+	// ancestors are the workflows enclosing this runner's runs, outermost first, for cycle detection. Nil
+	// for a runner a host built; set on the runner of a nested run.
+	ancestors []cwlcore.StepContainer
+	// path is the address of the subworkflow-step invocation this runner's runs are nested under: the
+	// [StepCall.Parent] of every call they dispatch. Nil for a runner a host built.
+	path StepPath
 }
 
 // NewRunner creates a runner, eagerly analyzing the process. Fails fast on unresolvable
@@ -142,7 +155,7 @@ func NewRunner(ctx context.Context, process cwlcore.Process, registry *Registry,
 		return nil, err
 	}
 
-	runner := &Runner{plan: analysed, registry: registry, cfg: &settings}
+	runner := &Runner{plan: analysed, registry: registry, cfg: &settings, ancestors: nil, path: nil}
 
 	err = runner.bindHandlers()
 	if err != nil {
@@ -179,21 +192,65 @@ func (r *Runner) Resume(ctx context.Context, state RunState, resumed []ResumedSt
 	return loop.run(ctx)
 }
 
-// bindHandlers resolves each step's handler eagerly, failing fast on missing handlers.
+// bindHandlers resolves each step's handler eagerly, failing fast on missing handlers. A step that runs a
+// workflow takes none: the dispatch loop runs its nested run. No step that runs a workflow, at any depth,
+// may be of a class the registry has a handler for.
 func (r *Runner) bindHandlers() error {
+	visited := make(map[cwlcore.StepContainer]bool)
+
 	for _, step := range r.plan.steps {
-		handler, found := r.registry.Handler(step.class)
-		if !found {
-			if isStepContainer(step.run) {
-				handler, found = r.registry.Handler(Class(cwlcore.ClassWorkflow))
+		if sc, nested := step.run.(cwlcore.StepContainer); nested {
+			err := r.refuseWorkflowHandlers(step.id, step.class, sc, visited)
+			if err != nil {
+				return err
 			}
+
+			continue
 		}
 
+		handler, found := r.registry.Handler(step.class)
 		if !found {
 			return fmt.Errorf("%w: step %q has class %q", ErrNoHandler, step.id, step.class)
 		}
 
 		step.handler = handler
+	}
+
+	return nil
+}
+
+// refuseWorkflowHandlers fails with [ErrWorkflowHandler] if the registry has a handler for class, the class
+// of sc, which step runs, or for the class of any workflow sc runs, at any depth. visited stops a cycle.
+func (r *Runner) refuseWorkflowHandlers(
+	step string, class Class, sc cwlcore.StepContainer, visited map[cwlcore.StepContainer]bool,
+) error {
+	if _, found := r.registry.Handler(class); found {
+		return fmt.Errorf(
+			"%w: step %q runs a workflow of class %q, which has a handler",
+			ErrWorkflowHandler,
+			step,
+			class,
+		)
+	}
+
+	if visited[sc] {
+		return nil
+	}
+
+	visited[sc] = true
+
+	steps := sc.WorkflowSteps()
+
+	for index := range steps {
+		inner, isWorkflow := steps[index].Run.Process.(cwlcore.StepContainer)
+		if !isWorkflow {
+			continue
+		}
+
+		err := r.refuseWorkflowHandlers(ShortName(steps[index].ID), Class(inner.Class()), inner, visited)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil

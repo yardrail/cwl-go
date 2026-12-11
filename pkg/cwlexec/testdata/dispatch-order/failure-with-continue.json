@@ -1,0 +1,4 @@
+{"segments": [
+    {"batches": [["fork"],["left","right"]], "suspensions": null,
+     "state": {"inputs":{"x":"seed"},"steps":{"fork":{"outputs":{"a":"seed/fork"},"status":"success","jobs":[{"outputs":{"a":"seed/fork"},"status":"success"}],"started":true},"join":{},"left":{"status":"permanentFail","error":"the leaf refused","jobs":[{"status":"permanentFail","error":"the leaf refused"}],"started":true},"right":{"outputs":{"a":"seed/fork/right"},"status":"success","jobs":[{"outputs":{"a":"seed/fork/right"},"status":"success"}],"started":true}},"version":1}}
+]}

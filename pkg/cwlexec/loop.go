@@ -1,9 +1,11 @@
 package cwlexec
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 )
 
 // runJob is the in-memory state of one invocation. Persisted state lives in [jobState].
@@ -15,7 +17,7 @@ type runJob struct {
 	dispatched bool
 }
 
-// jobDone is an invocation's completion report to the event loop.
+// jobDone is an invocation's outcome, as folded into its run's state.
 type jobDone struct {
 	err    error
 	step   *plannedStep
@@ -24,41 +26,138 @@ type jobDone struct {
 	index  int
 }
 
-// runLoop owns all run state on a single goroutine. Handlers report back over done.
+// runLoop is the state machine of one run, the top-level one or a nested one. A [DispatchLoop] drives it,
+// and the runs mounted under it, from the goroutine the host calls Pending and Complete on.
 type runLoop struct {
-	runner   *Runner
-	state    *RunState
-	jobs     map[string][]runJob
-	errs     map[string]error
-	done     chan jobDone
-	finished chan struct{}
-	running  int
-	stopped  bool
+	runner *Runner
+	state  *RunState
+	jobs   map[string][]runJob
+	errs   map[string]error
+	// parent is the run this one is mounted under, and mount its record there; nil for the top-level run.
+	parent *runLoop
+	mount  *mountedRun
+	// dirtyNested are the runs mounted under this one that changed since this one last advanced them.
+	dirtyNested []*mountedRun
+	// running counts this run's own invocations in the host's hands; nested counts the runs mounted under
+	// it and not yet recorded; mounts numbers the runs mounted under it so far.
+	running int
+	nested  int
+	mounts  int
+	stopped bool
+	// dirty: something changed that the dispatch loop has not advanced this run over yet.
+	dirty bool
+	// held: the last pass left ready invocations behind for MaxParallel; inHeld: queued for capacity.
+	held   bool
+	inHeld bool
+	// begun: this run, or one nested in it, has handed out an invocation.
+	begun bool
+	// cutShort: a run nested in this one was abandoned under a stopped run; this one hands out nothing more
+	// and is abandoned in turn, never recorded.
+	cutShort bool
 }
 
-// newLoop prepares the event loop for a run, taking ownership of state.
+// newLoop prepares the state machine for a run, taking ownership of state.
 func (r *Runner) newLoop(state *RunState) *runLoop {
 	return &runLoop{
-		runner:   r,
-		state:    state,
-		jobs:     make(map[string][]runJob, len(r.plan.steps)),
-		errs:     make(map[string]error, len(r.plan.steps)),
-		done:     make(chan jobDone),
-		finished: make(chan struct{}),
-		running:  0,
-		stopped:  false,
+		runner:      r,
+		state:       state,
+		jobs:        make(map[string][]runJob, len(r.plan.steps)),
+		errs:        make(map[string]error, len(r.plan.steps)),
+		parent:      nil,
+		mount:       nil,
+		dirtyNested: nil,
+		running:     0,
+		nested:      0,
+		mounts:      0,
+		stopped:     false,
+		dirty:       false,
+		held:        false,
+		inHeld:      false,
+		begun:       false,
+		cutShort:    false,
 	}
 }
 
-// run drives the loop to completion or suspension and returns the result.
-func (l *runLoop) run(ctx context.Context) (RunResult, error) {
-	defer close(l.finished)
+// finished reports whether the run has nothing left to do before its outcome can be taken: nothing of it
+// in the host's hands, no run mounted under it still going, no ready invocation held back by MaxParallel,
+// and no change the dispatch loop has not advanced it over.
+func (l *runLoop) finished() bool {
+	return l.running == 0 && l.nested == 0 && !l.held && !l.dirty
+}
 
-	var err error
-	if l.runner.cfg.ExecuteFunc != nil {
-		err = l.runner.cfg.ExecuteFunc(&DispatchLoop{l: l, dispatched: nil, nextID: 0})
-	} else {
-		err = l.execute(ctx)
+// closed reports whether l, or a run it is nested in, was already recorded on its step or abandoned.
+func (l *runLoop) closed() bool {
+	for run := l; run.mount != nil; run = run.parent {
+		if run.mount.closed {
+			return true
+		}
+	}
+
+	return false
+}
+
+// halted reports whether l hands out nothing more: it stopped under OnErrorStop, or was cut short.
+func (l *runLoop) halted() bool {
+	return l.stopped || l.cutShort
+}
+
+// underStopped reports whether a run above l stopped under OnErrorStop.
+func (l *runLoop) underStopped() bool {
+	for run := l.parent; run != nil; run = run.parent {
+		if run.stopped {
+			return true
+		}
+	}
+
+	return false
+}
+
+// markBegun records that l handed out an invocation, and so did every run above it.
+func (l *runLoop) markBegun() {
+	for run := l; run != nil && !run.begun; run = run.parent {
+		run.begun = true
+	}
+}
+
+// markDirty records that l changed, and that each run above it has a changed run mounted under it. A
+// closed run is past changing.
+func (l *runLoop) markDirty() {
+	if l.closed() {
+		return
+	}
+
+	for run := l; run != nil && !run.dirty; run = run.parent {
+		run.dirty = true
+
+		if run.parent != nil {
+			run.parent.dirtyNested = append(run.parent.dirtyNested, run.mount)
+		}
+	}
+}
+
+// takeDirtyNested returns, in mount order, the runs mounted under l that changed, and forgets them.
+func (l *runLoop) takeDirtyNested() []*mountedRun {
+	dirty := l.dirtyNested
+	l.dirtyNested = nil
+
+	slices.SortFunc(dirty, func(a, b *mountedRun) int { return cmp.Compare(a.order, b.order) })
+
+	return dirty
+}
+
+// run drives the run, and every run nested in it, to completion or suspension through one [DispatchLoop]:
+// [Config.ExecuteFunc] if set, else [goroutineExecute].
+func (l *runLoop) run(ctx context.Context) (RunResult, error) {
+	execute := l.runner.cfg.ExecuteFunc
+	if execute == nil {
+		execute = func(loop *DispatchLoop) error { return goroutineExecute(ctx, loop) }
+	}
+
+	loop := newDispatchLoop(ctx, l)
+
+	err := execute(loop)
+	if err == nil {
+		err = loop.err
 	}
 
 	if err != nil {
@@ -66,37 +165,6 @@ func (l *runLoop) run(ctx context.Context) (RunResult, error) {
 	}
 
 	return l.result()
-}
-
-// execute runs the dispatch/wait loop until nothing is running.
-func (l *runLoop) execute(ctx context.Context) error {
-	for {
-		l.dispatch(ctx)
-
-		if l.running == 0 {
-			return nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case finished := <-l.done:
-			l.running--
-			l.record(&finished)
-		}
-	}
-}
-
-// dispatch starts ready steps and launches pending invocations, repeating until no progress.
-func (l *runLoop) dispatch(ctx context.Context) {
-	for {
-		started := l.startReadySteps()
-		launched := l.launchPending(ctx)
-
-		if !started && !launched {
-			return
-		}
-	}
 }
 
 // startReadySteps starts steps whose dependencies are all satisfied. Returns true if any started.
@@ -212,86 +280,6 @@ func (l *runLoop) gateJobs(step *plannedStep, recorded *stepState) error {
 	}
 
 	return nil
-}
-
-// launchPending dispatches pending invocations up to the parallelism cap.
-func (l *runLoop) launchPending(ctx context.Context) bool {
-	if l.stopped {
-		return false
-	}
-
-	launched := false
-
-	for _, step := range l.runner.plan.steps {
-		recorded := l.state.step(step.id)
-		if !recorded.Started || recorded.Status != "" {
-			continue
-		}
-
-		if !l.launchStep(ctx, step, recorded, &launched) {
-			return launched
-		}
-	}
-
-	return launched
-}
-
-// launchStep launches one step's pending invocations. Returns false when the cap is full.
-func (l *runLoop) launchStep(ctx context.Context, step *plannedStep, recorded *stepState, launched *bool) bool {
-	jobs := l.jobs[step.id]
-
-	for index := range jobs {
-		if !l.hasCapacity() || recorded.Status != "" {
-			return false
-		}
-
-		if jobs[index].dispatched || recorded.Jobs[index].Status != "" {
-			continue
-		}
-
-		l.launch(ctx, jobs, step, index)
-
-		*launched = true
-	}
-
-	return true
-}
-
-// hasCapacity reports whether another handler may be started.
-func (l *runLoop) hasCapacity() bool {
-	return l.runner.cfg.MaxParallel <= 0 || l.running < l.runner.cfg.MaxParallel
-}
-
-// launch builds a [StepCall] and runs the handler on its own goroutine.
-func (l *runLoop) launch(ctx context.Context, jobs []runJob, step *plannedStep, index int) {
-	job := &jobs[index]
-	job.dispatched = true
-
-	call, err := l.newCall(job, step)
-	if err != nil {
-		l.record(
-			&jobDone{
-				err:    err,
-				step:   step,
-				job:    job,
-				result: Result{Status: "", Outputs: nil, Suspension: nil, Process: nil},
-				index:  index,
-			},
-		)
-
-		return
-	}
-
-	l.running++
-
-	go func() {
-		result, executeErr := step.handler.Execute(ctx, call)
-
-		select {
-		case l.done <- jobDone{step: step, job: job, index: index, result: result, err: executeErr}:
-		case <-l.finished:
-		}
-	}()
 }
 
 // record folds an invocation's result into run state via [Outcome].
@@ -508,6 +496,7 @@ func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
 		Inputs:            projectDeclaredInputs(step, job.inputs),
 		ScatterIndex:      job.index,
 		Iteration:         job.iteration,
+		Parent:            l.runner.path.clone(),
 		Requirements:      step.scope,
 		Resources:         Resources{Cores: 0, RAMMiB: 0, TmpDirMiB: 0, OutDirMiB: 0},
 		ContainerExecutor: l.runner.cfg.ContainerExecutor,

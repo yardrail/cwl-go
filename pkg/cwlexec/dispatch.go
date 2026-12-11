@@ -1,18 +1,28 @@
 package cwlexec
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
 
 // StepInvocation is a ready-to-run step handler call. The caller decides how to
 // run it (goroutine, coroutine, synchronously) and feeds the result back via
 // [DispatchLoop.Complete].
 type StepInvocation struct {
-	id       int
-	fn       func(context.Context) (Result, error)
-	complete func(Result, error)
+	path StepPath
+	id   int
+	fn   func(context.Context) (Result, error)
 }
 
-// ID returns the invocation's opaque identifier, passed back to Complete.
+// ID returns the invocation's identifier, the handle to pass back to [DispatchLoop.Complete]. It is unique
+// among the invocations of one DispatchLoop, that is of one [Runner.Run] or [Runner.Resume] call, nested
+// runs included, and numbering starts again for the next one. Use [StepInvocation.Path] as a durable key.
 func (inv StepInvocation) ID() int { return inv.id }
+
+// Path returns the invocation's full address, the [StepCall.Path] of the call it runs, for hosts that name
+// units of work after it. The result shares no memory with the invocation.
+func (inv StepInvocation) Path() StepPath { return inv.path.clone() }
 
 // Run executes the step handler with the given context and returns its result.
 // The context is passed through to the handler's Execute method, allowing the
@@ -20,99 +30,425 @@ func (inv StepInvocation) ID() int { return inv.id }
 // context).
 func (inv StepInvocation) Run(ctx context.Context) (Result, error) { return inv.fn(ctx) }
 
-// DispatchLoop exposes the runner's state machine to a caller-provided
-// execution loop. The caller calls Pending to get dispatchable work, runs
-// each StepInvocation however it likes, and feeds results back via Complete.
+// errRecordedTwice is the internal invariant a nested run recorded on its step a second time breaks.
+var errRecordedTwice = errors.New("cwlexec: internal error: nested run recorded twice")
+
+// ErrUnknownInvocation reports a [DispatchLoop.Complete] for an ID the loop is not waiting on: one it never
+// handed out, or one already completed.
+var ErrUnknownInvocation = errors.New("no invocation in flight has this ID")
+
+// DispatchLoop exposes a run's state machine to a caller-provided execution loop: the caller calls Pending
+// to get dispatchable work, runs each StepInvocation however it likes, and feeds results back via Complete.
+//
+// One DispatchLoop drives a whole [Runner.Run] or [Runner.Resume] call, every nested run included. A step
+// that runs a workflow is never handed out: Pending starts its nested run in place and hands out that run's
+// invocations with the rest, at any depth, and records the nested run's outcome on the step once it is
+// finished: nothing of it in flight, nothing nested in it still running, and nothing ready held back by
+// MaxParallel. So every invocation the caller sees runs a handler, and no invocation waits on another.
 type DispatchLoop struct {
-	l          *runLoop
-	dispatched []StepInvocation
-	nextID     int
+	l *runLoop
+	// nestedRunner builds the runner of a subworkflow step's nested run, under the Run or Resume context.
+	nestedRunner func(parent *Runner, call *StepCall) (*Runner, error)
+	// cancelled reports the Run or Resume context's error, once it is cancelled.
+	cancelled func() error
+	// err is the context error that stopped the loop advancing; nil while it runs.
+	err error
+	// completions are the invocations in flight, by ID; an entry goes when its invocation completes.
+	completions map[int]func(Result, error)
+	// held are the runs with ready invocations MaxParallel held back, in the order they were held.
+	held     []*runLoop
+	nextID   int
+	inFlight int
 }
 
-// Pending returns invocations that are ready to dispatch, respecting
-// MaxParallel. Returns nil when nothing is ready. The caller must dispatch
-// each returned invocation exactly once.
-func (d *DispatchLoop) Pending() []StepInvocation {
-	d.l.startReadySteps()
+// mountedRun is a nested run the dispatch loop drives in place of a subworkflow step's handler call.
+type mountedRun struct {
+	loop  *runLoop
+	call  *StepCall
+	step  *plannedStep
+	job   *runJob
+	index int
+	// order is the run's place among the runs mounted under the same parent, in mount order.
+	order int
+	// closed: the run was recorded on its step, or abandoned; it is never advanced again.
+	closed bool
+}
 
+// newDispatchLoop prepares the dispatch loop of one Run or Resume call on l, whose nested runs are built
+// under ctx and which stops advancing once ctx is cancelled.
+func newDispatchLoop(ctx context.Context, l *runLoop) *DispatchLoop {
+	l.dirty = true
+
+	return &DispatchLoop{
+		l: l,
+		nestedRunner: func(parent *Runner, call *StepCall) (*Runner, error) {
+			return newChildRunner(ctx, parent, call)
+		},
+		cancelled:   ctx.Err,
+		err:         nil,
+		completions: make(map[int]func(Result, error)),
+		held:        nil,
+		nextID:      0,
+		inFlight:    0,
+	}
+}
+
+// Pending returns the invocations that are ready to dispatch, at every depth, keeping the invocations in
+// flight within the top-level runner's MaxParallel. It first advances, as far as they go without a handler
+// result, the runs that changed since the last call (a completion, a nested run finishing, capacity freed
+// for work MaxParallel held back): steps whose inputs became available are started, steps skipped or failed
+// without an invocation are recorded, nested runs are started and finished ones recorded. Each level's ready
+// invocations come in plan order, before those of the nested runs it started, which follow in the order
+// those were started.
+//
+// Starting a nested run builds its plan on the goroutine that calls Pending, as [NewRunner] does for the
+// top-level run: that reads the files and directories the nested workflow's defaults name.
+//
+// Returns nil when nothing is ready, and once the Run or Resume context is cancelled. The caller must
+// dispatch each returned invocation exactly once, and call Pending again after Complete.
+func (d *DispatchLoop) Pending() []StepInvocation {
 	var batch []StepInvocation
 
-	for _, step := range d.l.runner.plan.steps {
-		if !d.l.hasCapacity() {
+	for d.err == nil {
+		d.wakeHeld()
+
+		if !d.l.dirty {
 			break
 		}
 
-		d.collectStep(step, &batch)
+		d.advance(d.l, &batch)
 	}
 
 	return batch
 }
 
-// Complete feeds a finished invocation's result back into the state machine.
-// Must be called exactly once per dispatched invocation.
+// Complete feeds a finished invocation's result back into the state machine. Must be called exactly once
+// per dispatched invocation; any other ID panics with an error wrapping [ErrUnknownInvocation].
 func (d *DispatchLoop) Complete(id int, result Result, err error) {
-	d.dispatched[id].complete(result, err)
-}
-
-// InFlight returns how many invocations have been dispatched but not yet
-// completed.
-func (d *DispatchLoop) InFlight() int { return d.l.running }
-
-func (d *DispatchLoop) collectStep(step *plannedStep, batch *[]StepInvocation) {
-	recorded := d.l.state.step(step.id)
-	if !recorded.Started || recorded.Status != "" {
-		return
+	complete, inFlight := d.completions[id]
+	if !inFlight {
+		panic(fmt.Errorf("cwlexec: Complete(%d): %w", id, ErrUnknownInvocation))
 	}
 
-	jobs := d.l.jobs[step.id]
+	delete(d.completions, id)
+	d.inFlight--
 
-	for index := range jobs {
-		if !d.l.hasCapacity() || recorded.Status != "" {
+	complete(result, err)
+}
+
+// InFlight returns how many invocations, at any depth, have been dispatched but not yet completed.
+func (d *DispatchLoop) InFlight() int { return d.inFlight }
+
+// capacity is how many more invocations MaxParallel lets the loop hand out; negative when unbounded.
+func (d *DispatchLoop) capacity() int {
+	limit := d.l.runner.cfg.MaxParallel
+	if limit <= 0 {
+		return -1
+	}
+
+	return limit - d.inFlight
+}
+
+// wakeHeld marks dirty, oldest first, as many held runs as there are free slots: each can use one. A run
+// leaves the queue only here, so an entry whose run is no longer held (it got a slot by changing on its
+// own, then maybe finished) is dropped without being woken or charged a slot.
+func (d *DispatchLoop) wakeHeld() {
+	for free := d.capacity(); free != 0 && len(d.held) > 0; {
+		woken := d.held[0]
+		d.held = d.held[1:]
+		woken.inHeld = false
+
+		if !woken.held || woken.closed() {
+			continue
+		}
+
+		free--
+
+		woken.markDirty()
+	}
+}
+
+// advance advances l, and the dirty runs mounted under it, until nothing changes without a handler result,
+// appending what became dispatchable to batch. Each pass starts every step it can, then hands out or
+// mounts ready jobs in plan order, then advances the nested runs that changed in mount order and records
+// the ones that finished.
+func (d *DispatchLoop) advance(l *runLoop, batch *[]StepInvocation) {
+	for l.dirty {
+		d.err = d.cancelled()
+		if d.err != nil {
 			return
 		}
 
-		if jobs[index].dispatched || recorded.Jobs[index].Status != "" {
-			continue
+		l.dirty = false
+
+		if !l.begun && l.underStopped() {
+			d.abandon(l)
+
+			return
 		}
 
-		inv, ok := d.buildInvocation(step, &jobs[index], index)
-		if !ok {
-			continue
+		for l.startReadySteps() {
 		}
 
-		*batch = append(*batch, inv)
+		d.collect(l, batch)
+		d.advanceNested(l, batch)
+
+		if l.held && !l.inHeld {
+			l.inHeld = true
+			d.held = append(d.held, l)
+		}
 	}
 }
 
-func (d *DispatchLoop) buildInvocation(
-	step *plannedStep, job *runJob, index int,
-) (StepInvocation, bool) {
-	call, err := d.l.newCall(job, step)
-	if err != nil {
-		d.l.record(&jobDone{
-			step: step, job: job, index: index,
-			result: Result{Status: "", Outputs: nil, Suspension: nil, Process: nil}, err: err,
-		})
+// advanceNested advances, in mount order, the runs mounted under l that changed, and records each one that
+// finished on its subworkflow step.
+func (d *DispatchLoop) advanceNested(l *runLoop, batch *[]StepInvocation) {
+	for _, nested := range l.takeDirtyNested() {
+		if nested.closed {
+			continue
+		}
 
-		return StepInvocation{id: 0, fn: nil, complete: nil}, false
+		d.advance(nested.loop, batch)
+
+		switch {
+		case nested.closed || !nested.loop.finished():
+		case nested.loop.cutShort && !nested.loop.stopped:
+			d.abandon(nested.loop)
+		default:
+			d.finish(l, nested)
+		}
+	}
+}
+
+// abandon drops a nested run under a run stopped by OnErrorStop, leaving its subworkflow step without an
+// outcome, as a queued leaf is. That happens to a run that has handed out nothing, and to a run cut short
+// by such a drop once it has nothing left in flight. A parent that is not itself stopped is cut short in
+// turn: it hands out nothing more and is dropped, not recorded, so no run whose work was cut short is ever
+// taken as finished, and the only failure reported is the one that stopped the run above.
+func (d *DispatchLoop) abandon(l *runLoop) {
+	l.mount.closed = true
+	l.held = false
+
+	parent := l.parent
+	parent.nested--
+	parent.dirty = true
+
+	if !parent.stopped {
+		parent.cutShort = true
+	}
+}
+
+// collect hands out or mounts l's ready jobs in plan order, unless l has stopped or was cut short.
+func (d *DispatchLoop) collect(l *runLoop, batch *[]StepInvocation) {
+	l.held = false
+
+	for _, step := range l.runner.plan.steps {
+		if l.halted() {
+			return
+		}
+
+		d.collectStep(l, step, batch)
+	}
+}
+
+// finish records the outcome of a finished nested run on the subworkflow step it ran for, and closes it: a
+// closed run is never advanced or recorded again.
+func (d *DispatchLoop) finish(l *runLoop, nested *mountedRun) {
+	if nested.closed {
+		panic(fmt.Errorf("%w: %s", errRecordedTwice, nested.call.Path()))
+	}
+
+	nested.closed = true
+
+	run, err := nested.loop.result()
+	result, err := subResult(nested.call, run, err)
+
+	l.nested--
+	l.record(&jobDone{step: nested.step, job: nested.job, index: nested.index, result: result, err: err})
+	l.dirty = true
+}
+
+// collectStep hands out a started step's undispatched invocations, mounting the nested runs of a step that
+// runs a workflow.
+func (d *DispatchLoop) collectStep(l *runLoop, step *plannedStep, batch *[]StepInvocation) {
+	recorded := l.state.step(step.id)
+	if !recorded.Started {
+		return
+	}
+
+	jobs := l.jobs[step.id]
+
+	for index := range jobs {
+		if !d.collectJob(l, step, recorded, &jobs[index], index, batch) {
+			return
+		}
+	}
+}
+
+// collectJob hands out or mounts job, the index-th of step, if it is ready, or marks l held when MaxParallel
+// holds it back. Reports false once nothing more of the step can be collected: l stopped, or the step has
+// an outcome.
+func (d *DispatchLoop) collectJob(
+	l *runLoop, step *plannedStep, recorded *stepState, job *runJob, index int, batch *[]StepInvocation,
+) bool {
+	if l.halted() || recorded.Status != "" {
+		return false
+	}
+
+	if job.dispatched || recorded.Jobs[index].Status != "" {
+		return true
+	}
+
+	if !isStepContainer(step.run) && d.capacity() == 0 {
+		l.held = true
+
+		return true
+	}
+
+	inv, handedOut := d.dispatch(l, step, job, index)
+	if handedOut {
+		*batch = append(*batch, inv)
+	}
+
+	return true
+}
+
+// dispatch builds the call for job, the index-th invocation of step, and either hands it out or, for a step
+// that runs a workflow, mounts its nested run. Reports whether it handed out an invocation.
+func (d *DispatchLoop) dispatch(l *runLoop, step *plannedStep, job *runJob, index int) (StepInvocation, bool) {
+	none := StepInvocation{path: nil, id: 0, fn: nil}
+
+	call, err := l.newCall(job, step)
+	if err != nil {
+		l.fail(step, job, index, err)
+
+		return none, false
+	}
+
+	if isStepContainer(step.run) {
+		err = d.mount(
+			l,
+			&mountedRun{loop: nil, call: call, step: step, job: job, index: index, order: 0, closed: false},
+		)
+		if err != nil {
+			l.fail(step, job, index, err)
+		}
+
+		return none, false
 	}
 
 	job.dispatched = true
-	d.l.running++
+	l.running++
+	l.markBegun()
+
+	d.inFlight++
+
+	id := d.nextID
+	d.nextID++
+	d.completions[id] = func(result Result, err error) {
+		l.running--
+		l.record(&jobDone{step: step, job: job, index: index, result: result, err: err})
+		l.markDirty()
+	}
 
 	inv := StepInvocation{
-		id: d.nextID,
+		path: call.Path(),
+		id:   id,
 		fn: func(ctx context.Context) (Result, error) {
 			return step.handler.Execute(ctx, call)
 		},
-		complete: func(result Result, err error) {
-			d.l.running--
-			d.l.record(&jobDone{step: step, job: job, index: index, result: result, err: err})
-		},
 	}
 
-	d.nextID++
-	d.dispatched = append(d.dispatched, inv)
-
 	return inv, true
+}
+
+// fail records err as the outcome of job, the index-th invocation of step, which no handler ran.
+func (l *runLoop) fail(step *plannedStep, job *runJob, index int, err error) {
+	empty := Result{Status: "", Outputs: nil, Suspension: nil, Process: nil}
+	l.record(&jobDone{step: step, job: job, index: index, result: empty, err: err})
+	l.dirty = true
+}
+
+// mount starts the nested run of nested's subworkflow-step invocation under l. The new run is dirty, so the
+// pass that mounted it advances it.
+func (d *DispatchLoop) mount(l *runLoop, nested *mountedRun) error {
+	child, err := d.nestedRunner(l.runner, nested.call)
+	if err != nil {
+		return err
+	}
+
+	nested.loop = child.newLoop(newRunState(child.initialInputs(nested.call.Inputs)))
+	nested.loop.parent, nested.loop.mount = l, nested
+	nested.order = l.mounts
+	nested.job.dispatched = true
+	l.mounts++
+	l.nested++
+
+	// Advanced later in the same pass of l: only l's own list needs it.
+	nested.loop.dirty = true
+	l.dirtyNested = append(l.dirtyNested, nested)
+
+	return nil
+}
+
+// invocationDone is one invocation's result on its way back to [goroutineExecute].
+type invocationDone struct {
+	err    error
+	result Result
+	id     int
+}
+
+// goroutineExecute is the dispatch loop a [Runner] uses when [Config.ExecuteFunc] is nil: every invocation
+// runs on a goroutine of its own, under ctx, and cancelling ctx ends the run.
+func goroutineExecute(ctx context.Context, loop *DispatchLoop) error {
+	done := make(chan invocationDone)
+	quit := make(chan struct{})
+
+	defer close(quit)
+
+	for {
+		pending := loop.Pending()
+		if loop.err != nil {
+			return loop.err
+		}
+
+		if len(pending) == 0 && loop.InFlight() == 0 {
+			return nil
+		}
+
+		for _, inv := range pending {
+			go runOnGoroutine(ctx, inv, done, quit)
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case finished := <-done:
+			loop.Complete(finished.id, finished.result, finished.err)
+			completeReady(loop, done)
+		}
+	}
+}
+
+// completeReady completes every invocation that has already reported, without waiting, so one Pending
+// follows a burst of completions.
+func completeReady(loop *DispatchLoop, done <-chan invocationDone) {
+	for {
+		select {
+		case finished := <-done:
+			loop.Complete(finished.id, finished.result, finished.err)
+		default:
+			return
+		}
+	}
+}
+
+// runOnGoroutine runs inv under ctx and reports its result on done, unless the loop quit first.
+func runOnGoroutine(ctx context.Context, inv StepInvocation, done chan<- invocationDone, quit <-chan struct{}) {
+	result, err := inv.Run(ctx)
+
+	select {
+	case done <- invocationDone{id: inv.ID(), result: result, err: err}:
+	case <-quit:
+	}
 }

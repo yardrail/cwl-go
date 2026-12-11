@@ -141,7 +141,7 @@ func TestStepCallPathSharesNoMemory(t *testing.T) {
 }
 
 // TestStepInvocationPath pins the address a host reads off every dispatched invocation, at every level,
-// in the order the nested dispatch loops hand them out.
+// in the order the run's one dispatch loop hands them out.
 func TestStepInvocationPath(t *testing.T) {
 	t.Parallel()
 
@@ -177,15 +177,12 @@ func TestStepInvocationPath(t *testing.T) {
 
 	_ = mustRun(t, runner, object(subIn, list(int64(1), int64(2))))
 
+	// Only invocations that run a handler are handed out, every level's in one loop: the first batch holds
+	// each shard's first iteration, the second the iteration the first shard's loop goes on to.
 	assertDeepEqual(t, "dispatched", dispatched, []string{
-		"nested[0]",
-		"nested[0]/inner#1",
 		"nested[0]/inner#1/inner",
-		"nested[0]/inner#2",
-		"nested[0]/inner#2/inner",
-		"nested[1]",
-		"nested[1]/inner#1",
 		"nested[1]/inner#1/inner",
+		"nested[0]/inner#2/inner",
 	})
 }
 

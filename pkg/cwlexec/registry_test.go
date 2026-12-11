@@ -27,7 +27,6 @@ func TestNewRegistryBuiltIns(t *testing.T) {
 
 	for _, class := range []Class{
 		Class(cwlcore.ClassCommandLineTool),
-		Class(cwlcore.ClassWorkflow),
 		Class(cwlcore.ClassExpressionTool),
 		Class(cwlcore.ClassOperation),
 	} {

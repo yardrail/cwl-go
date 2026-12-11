@@ -1,6 +1,16 @@
 package cwlexec
 
-import "github.com/yardrail/cwl-go/pkg/cwlcore"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/yardrail/cwl-go/pkg/cwlcore"
+)
+
+// ErrWorkflowHandler reports a handler offered for steps that run a Workflow. The engine runs those itself,
+// inside the run's dispatch loop, so no handler can be registered for the Workflow class, and a step whose
+// run is a workflow of an extension class that has a handler is rejected by [NewRunner].
+var ErrWorkflowHandler = errors.New("subworkflow steps are run by the engine and take no handler")
 
 // registration is one class's entry in a [Registry].
 type registration struct {
@@ -23,22 +33,27 @@ type Registry struct {
 	entries map[Class]registration
 }
 
-// NewRegistry returns a Registry with built-in handlers for the four core CWL classes.
+// NewRegistry returns a Registry with built-in handlers for ExpressionTool, Operation and CommandLineTool.
+// Steps that run a Workflow need none: the engine runs them.
 func NewRegistry() *Registry {
 	registry := &Registry{entries: nil}
 
 	registry.Register(Class(cwlcore.ClassExpressionTool), expressionToolHandler{})
 	registry.Register(Class(cwlcore.ClassOperation), operationHandler{})
 	registry.Register(Class(cwlcore.ClassCommandLineTool), commandLineToolPlaceholder())
-	registry.Register(Class(cwlcore.ClassWorkflow), workflowPlaceholder())
 
 	return registry
 }
 
-// Register binds a handler to a class, replacing any existing binding. Panics on empty class or nil handler.
+// Register binds a handler to a class, replacing any existing binding. Panics on empty class or nil handler,
+// and with an error wrapping [ErrWorkflowHandler] for the Workflow class.
 func (r *Registry) Register(class Class, handler StepHandler, opts ...RegisterOption) {
 	if class == "" {
 		panic("cwlexec: Register called with an empty process class")
+	}
+
+	if class == Class(cwlcore.ClassWorkflow) {
+		panic(fmt.Errorf("cwlexec: Register called for class %s: %w", class, ErrWorkflowHandler))
 	}
 
 	if handler == nil {

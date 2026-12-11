@@ -202,46 +202,6 @@ func TestSubworkflowNeedsItsFeatureRequirement(t *testing.T) {
 	if !errors.Is(err, ErrRequirementNotInScope) {
 		t.Fatalf("NewRunner error = %v, want ErrRequirementNotInScope", err)
 	}
-
-	// And the handler refuses the call, for a scope resolved outside the plan.
-	bare := &cwlcore.Workflow{}
-	bare.ID = subURI
-
-	others := []cwlcore.ProcessRequirement{&cwlcore.ScatterFeatureRequirement{}}
-
-	for name, scope := range map[string]*cwlcore.RequirementScope{
-		"no scope":              nil,
-		"scope without it":      cwlcore.NewScope(bare),
-		"scope with other reqs": cwlcore.NewScope(bare).Push(others, nil),
-	} {
-		result, execErr := workflowHandler{}.Execute(t.Context(), subCall(sub, scope))
-
-		if !errors.Is(execErr, ErrRequirementNotInScope) {
-			t.Fatalf("%s: error = %v, want ErrRequirementNotInScope", name, execErr)
-		}
-
-		if result.Status != StatusPermanentFail {
-			t.Fatalf("%s: status = %q, want a permanent failure", name, result.Status)
-		}
-
-		assertNames(t, execErr, cwlcore.ClassSubworkflowFeatureRequirement, stepNested)
-	}
-}
-
-func TestSubworkflowRejectsAnotherClass(t *testing.T) {
-	t.Parallel()
-
-	tool := newExpressionTool("$(inputs.x)")
-
-	result, err := workflowHandler{}.Execute(t.Context(), subCall(tool, subworkflowScope(tool)))
-
-	if !errors.Is(err, ErrWrongProcessClass) {
-		t.Fatalf("error = %v, want ErrWrongProcessClass", err)
-	}
-
-	if result.Status != StatusPermanentFail {
-		t.Fatalf("status = %q, want a permanent failure", result.Status)
-	}
 }
 
 func TestSubworkflowSelfInvocationIsFatal(t *testing.T) {
@@ -600,39 +560,30 @@ func TestNestedEnvComesFromTheDispatchingRunner(t *testing.T) {
 	override, overrideCfg := NewRegistry(), &Config{MaxParallel: 7}
 
 	cases := []struct {
-		carry         func(context.Context) context.Context
-		parent        *Runner
-		wantRegistry  *Registry
-		wantCfg       *Config
-		name          string
-		wantAncestors []cwlcore.StepContainer
+		carry        func(context.Context) context.Context
+		wantRegistry *Registry
+		wantCfg      *Config
+		name         string
 	}{
 		{
-			name:          "dispatched call",
-			carry:         func(ctx context.Context) context.Context { return ctx },
-			parent:        parent,
-			wantRegistry:  parent.registry,
-			wantCfg:       parent.cfg,
-			wantAncestors: parent.ancestors,
+			name:         "no override",
+			carry:        func(ctx context.Context) context.Context { return ctx },
+			wantRegistry: parent.registry, wantCfg: parent.cfg,
 		},
 		{
-			name: "dispatched call, nothing overridden", carry: overriding(nil, nil), parent: parent,
-			wantRegistry: parent.registry, wantCfg: parent.cfg, wantAncestors: parent.ancestors,
+			name: "nothing overridden", carry: overriding(nil, nil),
+			wantRegistry: parent.registry, wantCfg: parent.cfg,
 		},
 		{
-			name: "dispatched call, registry overridden", carry: overriding(override, nil),
-			parent: parent, wantRegistry: override, wantCfg: parent.cfg, wantAncestors: parent.ancestors,
+			name: "registry overridden", carry: overriding(override, nil),
+			wantRegistry: override, wantCfg: parent.cfg,
 		},
 		{
-			name: "dispatched call, config overridden", carry: overriding(nil, overrideCfg),
-			parent: parent, wantRegistry: parent.registry, wantCfg: overrideCfg, wantAncestors: parent.ancestors,
+			name: "config overridden", carry: overriding(nil, overrideCfg),
+			wantRegistry: parent.registry, wantCfg: overrideCfg,
 		},
 		{
-			name: "dispatched call, both overridden", carry: overriding(override, overrideCfg),
-			parent: parent, wantRegistry: override, wantCfg: overrideCfg, wantAncestors: parent.ancestors,
-		},
-		{
-			name: "hand-built call, both overridden", carry: overriding(override, overrideCfg),
+			name: "both overridden", carry: overriding(override, overrideCfg),
 			wantRegistry: override, wantCfg: overrideCfg,
 		},
 	}
@@ -641,38 +592,14 @@ func TestNestedEnvComesFromTheDispatchingRunner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			call := subCall(first, nil)
-			if tc.parent != nil {
-				call.nest = &callNest{parent: tc.parent}
-			}
-
-			env := nestedEnv(tc.carry(t.Context()), call)
+			env := nestedEnv(tc.carry(t.Context()), parent)
 
 			if env.registry != tc.wantRegistry || env.cfg != tc.wantCfg {
 				t.Fatalf("env = %+v, want registry %p and config %p", env, tc.wantRegistry, tc.wantCfg)
 			}
 
-			assertDeepEqual(t, "ancestors", env.ancestors, tc.wantAncestors)
+			assertDeepEqual(t, "ancestors", env.ancestors, parent.ancestors)
 		})
-	}
-}
-
-func TestNestedEnvOfAHandBuiltCallDefaultsToTheBuiltIns(t *testing.T) {
-	t.Parallel()
-
-	for name, ctx := range map[string]context.Context{
-		"plain context":        t.Context(),
-		"nil override":         WithSubworkflows(t.Context(), nil, nil),
-		"nil override, nested": WithSubworkflows(WithSubworkflows(t.Context(), nil, nil), nil, nil),
-	} {
-		env := nestedEnv(ctx, subCall(subWorkflow(subURI, nil), nil))
-		if env.registry == nil || env.cfg != nil || env.ancestors != nil {
-			t.Fatalf("%s: env = %+v, want the built-in registry and nothing else", name, env)
-		}
-
-		if _, found := env.registry.Handler(Class(cwlcore.ClassWorkflow)); !found {
-			t.Fatalf("%s: the fallback registry must carry the built-ins", name)
-		}
 	}
 }
 
@@ -740,10 +667,7 @@ func TestNewChildRunnerExtendsTheAncestorChain(t *testing.T) {
 	parent := &Runner{registry: NewRegistry(), cfg: &Config{}, ancestors: chain}
 
 	childOf := func(sc *cwlcore.Workflow) (*Runner, error) {
-		call := subCall(sc, subworkflowScope(sc))
-		call.nest = &callNest{parent: parent}
-
-		return newChildRunner(t.Context(), call, sc)
+		return newChildRunner(t.Context(), parent, subCall(sc, subworkflowScope(sc)))
 	}
 
 	left, err := childOf(second)

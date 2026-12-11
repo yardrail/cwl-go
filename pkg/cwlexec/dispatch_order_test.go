@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,7 +35,7 @@ func (b *batchTrace) add(call *StepCall) {
 	defer b.mu.Unlock()
 
 	last := len(b.batches) - 1
-	b.batches[last] = append(b.batches[last], invocationLabel(call.StepID, call.ScatterIndex, call.Iteration))
+	b.batches[last] = append(b.batches[last], call.Path().String())
 }
 
 // take returns the batches recorded so far and starts over.
@@ -339,4 +340,81 @@ func compactJSON(t *testing.T, raw json.RawMessage) string {
 	}
 
 	return compacted.String()
+}
+
+// The steps of the mixedNesting fixture that run subworkflows.
+const (
+	stepShards = "shards"
+	stepTail   = "tail"
+)
+
+// mixedNesting is a plain step between a scatter over a two-level subworkflow and a one-level subworkflow,
+// in that plan order.
+func mixedNesting() *wfSpec {
+	return &wfSpec{
+		inputs: []string{subIn},
+		steps: []stepSpec{
+			{
+				name: stepShards, run: subWorkflow(midURI, subWorkflow(innerURI, nil)), scatter: []string{subIn},
+				in: []inSpec{{name: subIn, sources: []string{subIn}}}, out: []string{portA},
+			},
+			{name: "solo", in: []inSpec{{name: subIn, sources: []string{subIn}}}, out: []string{portA}},
+			{
+				name: stepTail,
+				run:  subWorkflow(subURI, nil),
+				in:   []inSpec{{name: subIn, sources: []string{"solo/" + portA}}},
+				out:  []string{portA},
+			},
+		},
+		outputs: []outSpec{{name: portFinal, sources: []string{stepTail + "/" + portA}}},
+	}
+}
+
+// suspendSecondShard suspends the leaf of shard [1] and echoes everything else.
+func suspendSecondShard(_ context.Context, call *StepCall) (Result, error) {
+	if len(call.Parent) > 0 && slices.Equal(call.Parent[0].ScatterIndex, []int{1}) {
+		return call.Suspend(call.StepID, nil)
+	}
+
+	return Success(object(portA, call.Inputs[subIn]))
+}
+
+// nestedOrderCases are fixtures with subworkflow steps. Their goldens pin the order the single dispatch loop
+// hands out invocations across depths: each level's own ready invocations in plan order, then those of the
+// nested runs it started, in the order they were started.
+func nestedOrderCases() []orderCase {
+	echo := func(_ context.Context, call *StepCall) (Result, error) { return countEither(call) }
+
+	return []orderCase{
+		{name: "nested mixed", spec: mixedNesting(), handler: echoLeafCall, inputs: object(subIn, list("a", "b"))},
+		{
+			name:    "nested suspend",
+			spec:    mixedNesting(),
+			handler: suspendSecondShard,
+			inputs:  object(subIn, list("a", "b")),
+			resumes: [][]ResumedStep{{
+				{StepID: stepShards, ScatterIndex: []int{1}, Status: StatusSuccess, Outputs: object(portA, "B")},
+			}},
+		},
+		{
+			name: "nested loop", spec: nestedLoopSpec(cwlcore.LoopAllIterations), handler: echo,
+			inputs: object(subIn, int64(1)),
+		},
+	}
+}
+
+// TestNestedDispatchOrder pins dispatch order, suspension order and state for documents with subworkflow
+// steps, under a serial ExecuteFunc and the default goroutine loop.
+func TestNestedDispatchOrder(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range nestedOrderCases() {
+		for _, mode := range []dispatchMode{serialExecuteFunc, goroutineLoop} {
+			t.Run(tc.name+", "+string(mode), func(t *testing.T) {
+				t.Parallel()
+
+				checkOrderCase(t, &tc, mode)
+			})
+		}
+	}
 }

@@ -15,7 +15,7 @@ type runJob struct {
 	dispatched bool
 }
 
-// jobDone is an invocation's completion report to the event loop.
+// jobDone is an invocation's outcome, as folded into its run's state.
 type jobDone struct {
 	err    error
 	step   *plannedStep
@@ -24,79 +24,47 @@ type jobDone struct {
 	index  int
 }
 
-// runLoop owns all run state on a single goroutine. Handlers report back over done.
+// runLoop is the state machine of one run, the top-level one or a nested one. A [DispatchLoop] drives it,
+// and the runs mounted under it, from the goroutine the host calls Pending and Complete on.
 type runLoop struct {
-	runner   *Runner
-	state    *RunState
-	jobs     map[string][]runJob
-	errs     map[string]error
-	done     chan jobDone
-	finished chan struct{}
-	running  int
-	stopped  bool
+	runner *Runner
+	state  *RunState
+	jobs   map[string][]runJob
+	errs   map[string]error
+	// mounted are the nested runs this run's subworkflow steps are waiting on, in mount order.
+	mounted []*mountedRun
+	// running counts this run's invocations handed to the host and its mounted nested runs.
+	running int
+	stopped bool
 }
 
-// newLoop prepares the event loop for a run, taking ownership of state.
+// newLoop prepares the state machine for a run, taking ownership of state.
 func (r *Runner) newLoop(state *RunState) *runLoop {
 	return &runLoop{
-		runner:   r,
-		state:    state,
-		jobs:     make(map[string][]runJob, len(r.plan.steps)),
-		errs:     make(map[string]error, len(r.plan.steps)),
-		done:     make(chan jobDone),
-		finished: make(chan struct{}),
-		running:  0,
-		stopped:  false,
+		runner:  r,
+		state:   state,
+		jobs:    make(map[string][]runJob, len(r.plan.steps)),
+		errs:    make(map[string]error, len(r.plan.steps)),
+		mounted: nil,
+		running: 0,
+		stopped: false,
 	}
 }
 
-// run drives the loop to completion or suspension and returns the result.
+// run drives the run, and every run nested in it, to completion or suspension through one [DispatchLoop]:
+// [Config.ExecuteFunc] if set, else [goroutineExecute].
 func (l *runLoop) run(ctx context.Context) (RunResult, error) {
-	defer close(l.finished)
-
-	var err error
-	if l.runner.cfg.ExecuteFunc != nil {
-		err = l.runner.cfg.ExecuteFunc(&DispatchLoop{l: l, dispatched: nil, nextID: 0})
-	} else {
-		err = l.execute(ctx)
+	execute := l.runner.cfg.ExecuteFunc
+	if execute == nil {
+		execute = func(loop *DispatchLoop) error { return goroutineExecute(ctx, loop) }
 	}
 
+	err := execute(newDispatchLoop(ctx, l))
 	if err != nil {
 		return RunResult{Outputs: nil, Status: StatusPermanentFail, Suspensions: nil, State: l.state.clone()}, err
 	}
 
 	return l.result()
-}
-
-// execute runs the dispatch/wait loop until nothing is running.
-func (l *runLoop) execute(ctx context.Context) error {
-	for {
-		l.dispatch(ctx)
-
-		if l.running == 0 {
-			return nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case finished := <-l.done:
-			l.running--
-			l.record(&finished)
-		}
-	}
-}
-
-// dispatch starts ready steps and launches pending invocations, repeating until no progress.
-func (l *runLoop) dispatch(ctx context.Context) {
-	for {
-		started := l.startReadySteps()
-		launched := l.launchPending(ctx)
-
-		if !started && !launched {
-			return
-		}
-	}
 }
 
 // startReadySteps starts steps whose dependencies are all satisfied. Returns true if any started.
@@ -212,86 +180,6 @@ func (l *runLoop) gateJobs(step *plannedStep, recorded *stepState) error {
 	}
 
 	return nil
-}
-
-// launchPending dispatches pending invocations up to the parallelism cap.
-func (l *runLoop) launchPending(ctx context.Context) bool {
-	if l.stopped {
-		return false
-	}
-
-	launched := false
-
-	for _, step := range l.runner.plan.steps {
-		recorded := l.state.step(step.id)
-		if !recorded.Started || recorded.Status != "" {
-			continue
-		}
-
-		if !l.launchStep(ctx, step, recorded, &launched) {
-			return launched
-		}
-	}
-
-	return launched
-}
-
-// launchStep launches one step's pending invocations. Returns false when the cap is full.
-func (l *runLoop) launchStep(ctx context.Context, step *plannedStep, recorded *stepState, launched *bool) bool {
-	jobs := l.jobs[step.id]
-
-	for index := range jobs {
-		if !l.hasCapacity() || recorded.Status != "" {
-			return false
-		}
-
-		if jobs[index].dispatched || recorded.Jobs[index].Status != "" {
-			continue
-		}
-
-		l.launch(ctx, jobs, step, index)
-
-		*launched = true
-	}
-
-	return true
-}
-
-// hasCapacity reports whether another handler may be started.
-func (l *runLoop) hasCapacity() bool {
-	return l.runner.cfg.MaxParallel <= 0 || l.running < l.runner.cfg.MaxParallel
-}
-
-// launch builds a [StepCall] and runs the handler on its own goroutine.
-func (l *runLoop) launch(ctx context.Context, jobs []runJob, step *plannedStep, index int) {
-	job := &jobs[index]
-	job.dispatched = true
-
-	call, err := l.newCall(job, step)
-	if err != nil {
-		l.record(
-			&jobDone{
-				err:    err,
-				step:   step,
-				job:    job,
-				result: Result{Status: "", Outputs: nil, Suspension: nil, Process: nil},
-				index:  index,
-			},
-		)
-
-		return
-	}
-
-	l.running++
-
-	go func() {
-		result, executeErr := step.handler.Execute(ctx, call)
-
-		select {
-		case l.done <- jobDone{step: step, job: job, index: index, result: result, err: executeErr}:
-		case <-l.finished:
-		}
-	}()
 }
 
 // record folds an invocation's result into run state via [Outcome].
@@ -519,10 +407,6 @@ func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
 		Eval:              step.eval,
 		Logger:            l.runner.cfg.Logger,
 		NoComputeChecksum: l.runner.cfg.NoComputeChecksum,
-		nest: &callNest{
-			parent:  l.runner,
-			address: StepAddress{StepID: step.id, ScatterIndex: job.index, Iteration: job.iteration},
-		},
 	}
 
 	if l.runner.registry.IsUnbudgeted(step.class) {

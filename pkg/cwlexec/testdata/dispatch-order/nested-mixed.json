@@ -1,0 +1,4 @@
+{"segments": [
+    {"batches": [["solo","shards[0]/inner/inner","shards[1]/inner/inner"],["tail/inner"]], "suspensions": null,
+     "state": {"inputs":{"x":["a","b"]},"steps":{"shards":{"outputs":{"a":["a","b"]},"status":"success","jobs":[{"outputs":{"a":"a"},"status":"success","index":[0]},{"outputs":{"a":"b"},"status":"success","index":[1]}],"shape":[2],"started":true},"solo":{"outputs":{"a":["a","b"]},"status":"success","jobs":[{"outputs":{"a":["a","b"]},"status":"success"}],"started":true},"tail":{"outputs":{"a":["a","b"]},"status":"success","jobs":[{"outputs":{"a":["a","b"]},"status":"success"}],"started":true}},"version":1}}
+]}

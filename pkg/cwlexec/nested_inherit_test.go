@@ -161,7 +161,8 @@ func countingExecutor(loops *atomic.Int64) func(*DispatchLoop) error {
 // inheritCases are the rows of TestNestedRunInheritsFromItsRunner. Each fails when its field stops being
 // inherited. NoComputeChecksum has no row: it reaches a nested run through the subworkflow step's own call,
 // which the dispatching runner sets from its Config, whether or not the Config itself is inherited (see
-// TestChildConfigCarriesNoComputeChecksum).
+// TestChildConfigCarriesNoComputeChecksum). The ExecuteFunc and MaxParallel rows check that the top-level
+// runner's values apply to the whole run: one dispatch loop drives every level.
 func inheritCases() []inheritCase {
 	executed := &atomic.Int64{}
 	selected := &budgetLog{}
@@ -245,7 +246,7 @@ func inheritCases() []inheritCase {
 				t.Helper()
 
 				wantFinal(valueOne)(t, log, result, err)
-				assertInt(t, "dispatch loops, one per run", int(executed.Load()), 3)
+				assertInt(t, "ExecuteFunc calls, one for the whole run", int(executed.Load()), 1)
 			},
 		},
 	}

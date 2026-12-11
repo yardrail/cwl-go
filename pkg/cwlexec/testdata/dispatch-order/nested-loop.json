@@ -1,0 +1,4 @@
+{"segments": [
+    {"batches": [["nested#1/inner"],["nested#2/inner"],["nested#3/inner"]], "suspensions": null,
+     "state": {"inputs":{"x":1},"steps":{"nested":{"outputs":{"a":[2,3,4]},"status":"success","jobs":[{"outputs":{"a":[2,3,4]},"status":"success"}],"started":true,"loop":{"iteration":3,"done":true}}},"version":1}}
+]}

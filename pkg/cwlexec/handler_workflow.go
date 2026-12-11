@@ -23,13 +23,8 @@ var ErrSubworkflowPayload = errors.New("subworkflow suspension payload records n
 // ErrSubworkflowCycle reports a workflow that invokes itself, directly or transitively.
 var ErrSubworkflowCycle = errors.New("a workflow invokes itself as a subworkflow")
 
-var _ StepHandler = workflowHandler{}
-
 // subworkflowKey is the context key for the [WithSubworkflows] override.
 type subworkflowKey struct{}
-
-// ancestorsKey is the context key for the ancestor chain of the nested run a context was handed to.
-type ancestorsKey struct{}
 
 // subworkflowEnv is what a nested run is built from: the registry its steps dispatch through, the config
 // [subworkflowEnv.childConfig] derives its own from, and the workflows enclosing it, for cycle detection.
@@ -46,9 +41,9 @@ type subworkflowEnv struct {
 // the context replaces that one, and a nil one leaves it inherited. Calls layered on one context compose
 // field by field: the innermost non-nil registry and the innermost non-nil cfg apply.
 //
-// It is read from the context a step handler is executed with, so under [Config.ExecuteFunc] it applies
-// only if the host passes it on to [StepInvocation.Run]. It is not needed for nested runs to see the
-// runner's registry and config; use it to give them different ones.
+// It is read from the context given to [Runner.Run] or [Runner.Resume]. It is not needed for nested runs to
+// see the runner's registry and config; use it to give them different ones. ExecuteFunc and MaxParallel
+// of a nested run's config have no effect: one dispatch loop drives the whole run.
 func WithSubworkflows(ctx context.Context, registry *Registry, cfg *Config) context.Context {
 	// Layered calls compose per field: a nil one keeps what an outer call on ctx set.
 	if outer, carried := ctx.Value(subworkflowKey{}).(subworkflowEnv); carried {
@@ -59,73 +54,30 @@ func WithSubworkflows(ctx context.Context, registry *Registry, cfg *Config) cont
 	return context.WithValue(ctx, subworkflowKey{}, subworkflowEnv{registry: registry, cfg: cfg, ancestors: nil})
 }
 
-// nestedEnv is where the nested run of call comes from: the runner that dispatched call, with its registry
-// and config each replaced by a [WithSubworkflows] override when ctx carries one. A call the scheduler did
-// not build has no runner behind it and falls back to the override, then to the built-in registry and the
-// zero [Config]. The ancestor chain is the runner's merged with the one ctx carries, so a cycle is caught
-// whichever of the two a wrapper around this handler dropped.
-func nestedEnv(ctx context.Context, call *StepCall) subworkflowEnv {
-	env := subworkflowEnv{registry: nil, cfg: nil, ancestors: nil}
-
-	if call.nest != nil && call.nest.parent != nil {
-		parent := call.nest.parent
-		env = subworkflowEnv{registry: parent.registry, cfg: parent.cfg, ancestors: parent.ancestors}
-	}
+// nestedEnv is where a nested run started by parent comes from: parent's registry, config and ancestor
+// chain, with the registry and config each replaced by a [WithSubworkflows] override when ctx carries one.
+func nestedEnv(ctx context.Context, parent *Runner) subworkflowEnv {
+	env := subworkflowEnv{registry: parent.registry, cfg: parent.cfg, ancestors: parent.ancestors}
 
 	if override, carried := ctx.Value(subworkflowKey{}).(subworkflowEnv); carried {
 		env.registry = cmp.Or(override.registry, env.registry)
 		env.cfg = cmp.Or(override.cfg, env.cfg)
 	}
 
-	env.ancestors = mergeAncestors(env.ancestors, ancestorsFrom(ctx))
-
-	if env.registry == nil {
-		env.registry = NewRegistry()
-	}
-
 	return env
 }
 
-// nestedPath is the address the nested run of call is nested under: the engine's record of the invocation
-// when the scheduler built call, so that a wrapper which changes the call's exported fields cannot move it,
-// and the call's own fields for a call the scheduler did not build.
-func nestedPath(call *StepCall) StepPath {
-	if call.nest != nil && call.nest.parent != nil {
-		return call.nest.path()
+// newChildRunner builds the runner for the nested run of call, a subworkflow step's call built by parent's
+// dispatch loop: requirements inherited from the call's scope, registry and config from [nestedEnv], the
+// ancestor chain extended by the workflow, and the call's path as the parent of every call it dispatches.
+// ctx is the Run or Resume context.
+func newChildRunner(ctx context.Context, parent *Runner, call *StepCall) (*Runner, error) {
+	sc, ok := call.Process.(cwlcore.StepContainer)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s is not a Workflow", ErrWrongProcessClass, describe(call))
 	}
 
-	return call.Path()
-}
-
-// ancestorsFrom returns the ancestor chain ctx carries; nil when it carries none.
-func ancestorsFrom(ctx context.Context) []cwlcore.StepContainer {
-	carried, found := ctx.Value(ancestorsKey{}).([]cwlcore.StepContainer)
-	if !found {
-		return nil
-	}
-
-	return carried
-}
-
-// mergeAncestors returns chain followed by every workflow of carried not already in it. Neither input is
-// modified, and the result shares no spare capacity with chain.
-func mergeAncestors(chain, carried []cwlcore.StepContainer) []cwlcore.StepContainer {
-	merged := slices.Clip(chain)
-
-	for _, ancestor := range carried {
-		if !slices.Contains(merged, ancestor) {
-			merged = append(merged, ancestor)
-		}
-	}
-
-	return merged
-}
-
-// newChildRunner builds the runner for the nested run of call, which runs sc: requirements inherited from
-// the call's scope, registry and config from [nestedEnv], the ancestor chain extended by sc, and
-// [nestedPath] as the parent of every call the nested run dispatches.
-func newChildRunner(ctx context.Context, call *StepCall, sc cwlcore.StepContainer) (*Runner, error) {
-	env := nestedEnv(ctx, call)
+	env := nestedEnv(ctx, parent)
 	if slices.Contains(env.ancestors, sc) {
 		return nil, fmt.Errorf("%w: %s", ErrSubworkflowCycle, describe(call))
 	}
@@ -136,7 +88,9 @@ func newChildRunner(ctx context.Context, call *StepCall, sc cwlcore.StepContaine
 	}
 
 	child.ancestors = append(slices.Clip(env.ancestors), sc)
-	child.path = nestedPath(call)
+	child.path = call.Path()
+
+	call.Log().Debug("running subworkflow", "step", call.StepID, "workflow", sc.Base().ID, "dir", child.cfg.OutDir)
 
 	return child, nil
 }
@@ -180,49 +134,6 @@ func (e subworkflowEnv) childConfig(call *StepCall) *Config {
 	cfg.NoComputeChecksum = cfg.NoComputeChecksum || call.NoComputeChecksum
 
 	return &cfg
-}
-
-// workflowHandler is the built-in Workflow handler.
-type workflowHandler struct{}
-
-// Execute runs a subworkflow as a nested run.
-func (workflowHandler) Execute(ctx context.Context, call *StepCall) (Result, error) {
-	return Outcome(runSubworkflow(ctx, call))
-}
-
-// runSubworkflow validates and executes a nested workflow.
-func runSubworkflow(ctx context.Context, call *StepCall) (Result, error) {
-	sc, ok := call.Process.(cwlcore.StepContainer)
-	if !ok {
-		return PermanentFail(fmt.Errorf("%w: %s is not a Workflow", ErrWrongProcessClass, describe(call)))
-	}
-
-	if !subworkflowsEnabled(call.Requirements) {
-		return PermanentFail(fmt.Errorf("%w: %s runs a Workflow but %s is not in scope",
-			ErrRequirementNotInScope, describe(call), cwlcore.ClassSubworkflowFeatureRequirement))
-	}
-
-	child, err := newChildRunner(ctx, call, sc)
-	if err != nil {
-		return PermanentFail(err)
-	}
-
-	call.Log().Debug("running subworkflow", "step", call.StepID, "workflow", sc.Base().ID, "dir", child.cfg.OutDir)
-
-	// The chain also travels in the context, so that a wrapper which hands this handler a call it rebuilt
-	// (losing the link to the dispatching runner) still has the nested runs' cycles detected.
-	run, err := child.Run(context.WithValue(ctx, ancestorsKey{}, child.ancestors), call.Inputs)
-
-	return subResult(call, run, err)
-}
-
-// subworkflowsEnabled checks for SubworkflowFeatureRequirement in scope.
-func subworkflowsEnabled(scope *cwlcore.RequirementScope) bool {
-	if scope == nil {
-		return false
-	}
-
-	return inScope(scope, cwlcore.ClassSubworkflowFeatureRequirement)
 }
 
 // inheritRequirements copies the workflow with the effective requirements/hints from scope.

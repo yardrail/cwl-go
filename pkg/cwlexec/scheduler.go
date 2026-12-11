@@ -49,8 +49,10 @@ type Config struct {
 	// JSGlobals are host values and Go functions defined in every JavaScript expression.
 	JSGlobals map[string]any
 	// JSTimeSource is the clock behind JavaScript Date. Nil means the system clock.
-	JSTimeSource        func() time.Time
-	MaxParallel         int  // Max concurrent handlers; 0 = unbounded.
+	JSTimeSource func() time.Time
+	// MaxParallel caps the invocations in flight across the whole run, nested runs included; 0 = unbounded.
+	// Only the top-level runner's value applies.
+	MaxParallel         int
 	LenientRequirements bool // Bypass unknown-requirement gate.
 	// NoComputeChecksum stops the runner reading a step's output files to hash them: File.checksum is
 	// left unset (it is optional in CWL) and File.size comes from the file's metadata, one Stat or the
@@ -69,6 +71,9 @@ type Config struct {
 	// call loop.Pending() to get ready work, run each invocation, and feed
 	// results back via loop.Complete(). It returns when there is no more
 	// work (loop.Pending() returns nil and loop.InFlight() == 0) or on error.
+	// It is called once per Run or Resume, nested runs included, and is only
+	// handed invocations that run a step handler: steps that run a workflow
+	// are run by the loop itself. Only the top-level runner's value applies.
 	ExecuteFunc func(loop *DispatchLoop) error
 	// MaxLoopIterations caps how many iterations one loop step may run before it fails with [ErrLoopLimit].
 	// Zero means [DefaultMaxLoopIterations]; negative means no cap. It applies to each loop step on its own,
@@ -185,14 +190,19 @@ func (r *Runner) Resume(ctx context.Context, state RunState, resumed []ResumedSt
 	return loop.run(ctx)
 }
 
-// bindHandlers resolves each step's handler eagerly, failing fast on missing handlers.
+// bindHandlers resolves each step's handler eagerly, failing fast on missing handlers. A step that runs a
+// workflow takes none: the dispatch loop runs its nested run.
 func (r *Runner) bindHandlers() error {
 	for _, step := range r.plan.steps {
 		handler, found := r.registry.Handler(step.class)
-		if !found {
-			if isStepContainer(step.run) {
-				handler, found = r.registry.Handler(Class(cwlcore.ClassWorkflow))
+
+		if isStepContainer(step.run) {
+			if found {
+				return fmt.Errorf("%w: step %q runs a workflow of class %q, which has a handler",
+					ErrWorkflowHandler, step.id, step.class)
 			}
+
+			continue
 		}
 
 		if !found {

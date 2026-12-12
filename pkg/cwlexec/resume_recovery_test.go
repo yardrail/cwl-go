@@ -30,8 +30,9 @@ func TestResumeSurfacesAStepFailureRecordedInAnEarlierSegment(t *testing.T) {
 	cfg := &Config{OnError: OnErrorContinue}
 	runner := mustRunner(t, diamondWorkflow(), testRegistry(gateAndFail()), cfg)
 
-	first, err := runner.Run(t.Context(), object("x", "seed"))
-	assertErrorIs(t, "Run", err, errBoom)
+	// The run is suspended while left is: the failure surfaces once nothing is.
+	first := mustRun(t, runner, object("x", "seed"))
+	assertPaths(t, "listed", listedPaths(&first), []string{stepLeft})
 
 	resumed := []ResumedStep{{StepID: stepLeft, Status: StatusSuccess, Outputs: object(portA, "approved")}}
 

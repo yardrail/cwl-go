@@ -3,7 +3,6 @@ package cwlexec
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,14 +10,8 @@ import (
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
 )
 
-// SubworkflowTag is the [Suspension.Token] for suspensions propagated from nested runs.
-const SubworkflowTag = "cwlexec:subworkflow"
-
 // ErrSubworkflowStatus reports a nested run with an unexplainable outcome.
 var ErrSubworkflowStatus = errors.New("subworkflow ended with no usable outcome")
-
-// ErrSubworkflowPayload reports a [SubworkflowTag] payload that carries no nested run state.
-var ErrSubworkflowPayload = errors.New("subworkflow suspension payload records no run state")
 
 // ErrSubworkflowCycle reports a workflow that invokes itself, directly or transitively.
 var ErrSubworkflowCycle = errors.New("a workflow invokes itself as a subworkflow")
@@ -42,8 +35,9 @@ type subworkflowEnv struct {
 // field by field: the innermost non-nil registry and the innermost non-nil cfg apply.
 //
 // It is read from the context given to [Runner.Run] or [Runner.Resume]. It is not needed for nested runs to
-// see the runner's registry and config; use it to give them different ones. ExecuteFunc and MaxParallel
-// of a nested run's config have no effect: one dispatch loop drives the whole run.
+// see the runner's registry and config; use it to give them different ones. ExecuteFunc, MaxParallel and
+// OnError of a nested run's config have no effect: one dispatch loop drives the whole run, under the
+// top-level runner's policy.
 func WithSubworkflows(ctx context.Context, registry *Registry, cfg *Config) context.Context {
 	// Layered calls compose per field: a nil one keeps what an outer call on ctx set.
 	if outer, carried := ctx.Value(subworkflowKey{}).(subworkflowEnv); carried {
@@ -82,7 +76,10 @@ func newChildRunner(ctx context.Context, parent *Runner, call *StepCall) (*Runne
 		return nil, fmt.Errorf("%w: %s", ErrSubworkflowCycle, describe(call))
 	}
 
-	child, err := NewRunner(ctx, inheritRequirements(sc, call.Requirements), env.registry, env.childConfig(call))
+	cfg := env.childConfig(call)
+	cfg.OnError = parent.cfg.OnError
+
+	child, err := NewRunner(ctx, inheritRequirements(sc, call.Requirements), env.registry, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", describe(call), err)
 	}
@@ -163,17 +160,16 @@ func inheritRequirements(sc cwlcore.StepContainer, scope *cwlcore.RequirementSco
 	}
 }
 
-// subResult maps a nested run's outcome onto the step's Result.
-func subResult(call *StepCall, run RunResult, err error) (Result, error) {
-	switch run.Status {
+// subResult maps a finished nested run's outcome onto the result of the subworkflow-step invocation it ran
+// for. A suspended nested run is not finished with: its state stays on the invocation's record.
+func subResult(call *StepCall, status Status, outputs map[string]any, err error) (Result, error) {
+	switch status {
 	case StatusSuccess:
-		return Success(run.Outputs)
-	case StatusSuspended:
-		return suspendNested(call, run)
+		return Success(outputs)
 	case StatusTemporaryFail:
-		return TemporaryFail(nestedError(call, run.Status, err))
+		return TemporaryFail(nestedError(call, status, err))
 	default:
-		return PermanentFail(nestedError(call, run.Status, err))
+		return PermanentFail(nestedError(call, status, err))
 	}
 }
 
@@ -184,73 +180,4 @@ func nestedError(call *StepCall, status Status, err error) error {
 	}
 
 	return fmt.Errorf("%w: %s reported %q", ErrSubworkflowStatus, describe(call), status)
-}
-
-// suspendNested packs nested suspensions into the step's payload and suspends the outer step.
-func suspendNested(call *StepCall, run RunResult) (Result, error) {
-	payload, err := json.Marshal(subworkflowPayload{
-		State:       &run.State,
-		Suspensions: wireSuspensions(run.Suspensions),
-	})
-	if err != nil {
-		return PermanentFail(fmt.Errorf("%s: recording a nested suspension: %w", describe(call), err))
-	}
-
-	return call.Suspend(SubworkflowTag, payload)
-}
-
-// subworkflowPayload is the wire shape of a nested suspension's payload.
-type subworkflowPayload struct {
-	State       *RunState        `json:"state"`
-	Suspensions []suspensionJSON `json:"suspensions,omitempty"`
-}
-
-// wireSuspensions converts suspensions to their JSON-serializable form.
-func wireSuspensions(suspensions []Suspension) []suspensionJSON {
-	wire := make([]suspensionJSON, 0, len(suspensions))
-
-	for index := range suspensions {
-		waiting := &suspensions[index]
-		wire = append(wire, suspensionJSON{
-			StepID:       waiting.StepID,
-			Token:        waiting.Token,
-			Payload:      waiting.Payload,
-			ScatterIndex: waiting.ScatterIndex,
-			Iteration:    waiting.Iteration,
-		})
-	}
-
-	return wire
-}
-
-// SubworkflowSuspension is a decoded nested-run suspension payload.
-// The caller drives resume; the engine does not re-enter the nested run automatically.
-type SubworkflowSuspension struct {
-	State       RunState
-	Suspensions []Suspension
-}
-
-// DecodeSubworkflowSuspension decodes a [SubworkflowTag] suspension payload.
-func DecodeSubworkflowSuspension(payload []byte) (SubworkflowSuspension, error) {
-	var wire subworkflowPayload
-
-	err := json.Unmarshal(payload, &wire)
-	if err == nil && wire.State == nil {
-		err = ErrSubworkflowPayload
-	}
-
-	if err != nil {
-		return SubworkflowSuspension{}, fmt.Errorf("cwlexec: decoding a subworkflow suspension: %w", err)
-	}
-
-	decoded := SubworkflowSuspension{
-		State:       *wire.State,
-		Suspensions: make([]Suspension, 0, len(wire.Suspensions)),
-	}
-
-	for index := range wire.Suspensions {
-		decoded.Suspensions = append(decoded.Suspensions, wire.Suspensions[index].asSuspension())
-	}
-
-	return decoded, nil
 }

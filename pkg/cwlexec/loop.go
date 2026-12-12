@@ -15,6 +15,15 @@ type runJob struct {
 	err        error
 	iteration  int // 1-based loop iteration; 0 for a step that is not a loop
 	dispatched bool
+	// mounted is the nested run mounted for this invocation of a subworkflow step; nil for any other step,
+	// and once the nested run's outcome is recorded.
+	mounted *mountedRun
+}
+
+// nestedKey names an invocation of a run by its step and its index among the step's invocations.
+type nestedKey struct {
+	step  string
+	index int
 }
 
 // jobDone is an invocation's outcome, as folded into its run's state.
@@ -36,6 +45,9 @@ type runLoop struct {
 	// parent is the run this one is mounted under, and mount its record there; nil for the top-level run.
 	parent *runLoop
 	mount  *mountedRun
+	// restored are the nested runs Resume built from the state, by the invocation whose record holds their
+	// state, until the dispatch loop mounts them. Looked up, never iterated.
+	restored map[nestedKey]*mountedRun
 	// dirtyNested are the runs mounted under this one that changed since this one last advanced them.
 	dirtyNested []*mountedRun
 	// running counts this run's own invocations in the host's hands; nested counts the runs mounted under
@@ -65,6 +77,7 @@ func (r *Runner) newLoop(state *RunState) *runLoop {
 		errs:        make(map[string]error, len(r.plan.steps)),
 		parent:      nil,
 		mount:       nil,
+		restored:    make(map[nestedKey]*mountedRun),
 		dirtyNested: nil,
 		running:     0,
 		nested:      0,
@@ -161,10 +174,23 @@ func (l *runLoop) run(ctx context.Context) (RunResult, error) {
 	}
 
 	if err != nil {
-		return RunResult{Outputs: nil, Status: StatusPermanentFail, Suspensions: nil, State: l.state.clone()}, err
+		return RunResult{
+			Outputs: nil, Status: StatusPermanentFail, Suspensions: nil, Cancelled: l.cancelledByAFailure(),
+			State: l.state.clone(),
+		}, err
 	}
 
 	return l.result()
+}
+
+// cancelledByAFailure lists the run's open suspensions when it stopped under OnErrorStop with a failure
+// recorded, at any depth: an interrupted run whose failure has not reached its result. Nil otherwise.
+func (l *runLoop) cancelledByAFailure() []Suspension {
+	if l.runner.cfg.OnError == OnErrorContinue || !l.state.recordsFailure() {
+		return nil
+	}
+
+	return l.suspensions()
 }
 
 // startReadySteps starts steps whose dependencies are all satisfied. Returns true if any started.
@@ -255,7 +281,8 @@ func (l *runLoop) gateJobs(step *plannedStep, recorded *stepState) error {
 	jobs := l.jobs[step.id]
 
 	for index := range jobs {
-		if recorded.Jobs[index].Status != "" {
+		// Admitted before: a job holding a nested run is never gated again.
+		if recorded.Jobs[index].Status != "" || recorded.Jobs[index].Nested != nil {
 			continue
 		}
 
@@ -292,9 +319,12 @@ func (l *runLoop) record(finished *jobDone) {
 
 	job.Status = result.Status
 	job.Suspension = wireSuspension(result.Suspension)
+	job.Nested = nil
 
 	if job.Suspension != nil {
-		// The invocation's own iteration, whatever the handler built its Suspension from.
+		// The invocation's own address, whatever the handler built its Suspension from.
+		job.Suspension.StepID = step.id
+		job.Suspension.ScatterIndex = slices.Clone(finished.job.index)
 		job.Suspension.Iteration = finished.job.iteration
 	}
 
@@ -305,6 +335,10 @@ func (l *runLoop) record(finished *jobDone) {
 
 	if result.Status == StatusSuccess {
 		job.Outputs = projectOutputs(step.out, result.Outputs)
+	}
+
+	if l.failsFastOn(step, recorded, finished.index) {
+		return
 	}
 
 	l.settle(step, recorded)
@@ -426,7 +460,7 @@ func (l *runLoop) sourceValue(id string) (any, bool) {
 // expandJobs enumerates a step's invocations: one if unscattered, or one per scatter element.
 func expandJobs(step *plannedStep, inputs map[string]any) ([]runJob, []int, error) {
 	if len(step.scatter) == 0 {
-		return []runJob{{inputs: inputs, index: nil, err: nil, iteration: 0, dispatched: false}}, nil, nil
+		return []runJob{{inputs: inputs, index: nil, err: nil, iteration: 0, dispatched: false, mounted: nil}}, nil, nil
 	}
 
 	method := step.method
@@ -441,7 +475,9 @@ func expandJobs(step *plannedStep, inputs map[string]any) ([]runJob, []int, erro
 
 	jobs := make([]runJob, 0, len(expanded.Jobs))
 	for _, job := range expanded.Jobs {
-		jobs = append(jobs, runJob{inputs: job.Inputs, index: job.Index, err: nil, iteration: 0, dispatched: false})
+		jobs = append(jobs, runJob{
+			inputs: job.Inputs, index: job.Index, err: nil, iteration: 0, dispatched: false, mounted: nil,
+		})
 	}
 
 	return jobs, expanded.OutShape.Dims, nil
@@ -487,27 +523,8 @@ func projectOutputs(ports []string, outputs map[string]any) map[string]any {
 
 // newCall builds the [StepCall] for one invocation, resolving resources and directories.
 func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
-	dirs := l.runner.cfg.dirsFor(step.id, job.index, job.iteration)
-
-	call := &StepCall{
-		StepID:            step.id,
-		Process:           step.run,
-		Class:             step.class,
-		Inputs:            projectDeclaredInputs(step, job.inputs),
-		ScatterIndex:      job.index,
-		Iteration:         job.iteration,
-		Parent:            l.runner.path.clone(),
-		Requirements:      step.scope,
-		Resources:         Resources{Cores: 0, RAMMiB: 0, TmpDirMiB: 0, OutDirMiB: 0},
-		ContainerExecutor: l.runner.cfg.ContainerExecutor,
-		OutputResolver:    l.runner.cfg.OutputResolver,
-		Containers:        l.runner.cfg.Containers,
-		OutDir:            dirs.OutDir,
-		TmpDir:            dirs.TmpDir,
-		Eval:              step.eval,
-		Logger:            l.runner.cfg.Logger,
-		NoComputeChecksum: l.runner.cfg.NoComputeChecksum,
-	}
+	call := l.addressCall(step, job.index, job.iteration)
+	call.Inputs = projectDeclaredInputs(step, job.inputs)
 
 	if l.runner.registry.IsUnbudgeted(step.class) {
 		return call, nil
@@ -526,4 +543,30 @@ func (l *runLoop) newCall(job *runJob, step *plannedStep) (*StepCall, error) {
 	call.Resources = resources
 
 	return call, nil
+}
+
+// addressCall builds the call of step's invocation at index and iteration with everything but its inputs
+// and resources: all a nested run restored from state is built from.
+func (l *runLoop) addressCall(step *plannedStep, index []int, iteration int) *StepCall {
+	dirs := l.runner.cfg.dirsFor(step.id, index, iteration)
+
+	return &StepCall{
+		StepID:            step.id,
+		Process:           step.run,
+		Class:             step.class,
+		Inputs:            nil,
+		ScatterIndex:      index,
+		Iteration:         iteration,
+		Parent:            l.runner.path.clone(),
+		Requirements:      step.scope,
+		Resources:         Resources{Cores: 0, RAMMiB: 0, TmpDirMiB: 0, OutDirMiB: 0},
+		ContainerExecutor: l.runner.cfg.ContainerExecutor,
+		OutputResolver:    l.runner.cfg.OutputResolver,
+		Containers:        l.runner.cfg.Containers,
+		OutDir:            dirs.OutDir,
+		TmpDir:            dirs.TmpDir,
+		Eval:              step.eval,
+		Logger:            l.runner.cfg.Logger,
+		NoComputeChecksum: l.runner.cfg.NoComputeChecksum,
+	}
 }

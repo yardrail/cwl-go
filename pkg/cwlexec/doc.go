@@ -35,8 +35,57 @@
 //
 // [StepInvocation.Path] names each invocation; [StepInvocation.ID] is unique within one Run or Resume call.
 //
-// When a nested run suspends, its subworkflow step suspends with [SubworkflowTag], carrying the nested
-// run's state in the payload (see [DecodeSubworkflowSuspension]).
+// # Suspending and resuming nested runs
+//
+// A step inside a nested run suspends like any other, and the run lists it itself in
+// [RunResult.Suspensions], with its handler's own Token and Payload and the chain of subworkflow-step
+// invocations above it in [Suspension.Parent]; [Suspension.Path] is its full address. The list is in
+// document order, depth first: the run's steps in plan order, each step's invocations in scatter order, and
+// in place of an invocation that runs a nested run, that run's suspensions by the same rule. It depends on
+// the documents and the state only, so a host that replays gets the same list every time. The address of a
+// listed suspension is always the engine's, whatever the handler put in its Suspension.
+//
+// [Suspension.Resumed] builds the [ResumedStep] that answers a suspension, and [Runner.Resume] routes it by
+// its Parent to the nested run it belongs to, at any depth, through scatter shards and loop iterations. Any
+// subset of the listed suspensions may be answered in one call, in any order; the others are listed again
+// with the same addresses. Every answer, and the state of every nested run, is checked before anything
+// runs: on an error, such as [ErrNoSuspension] for an address that matches no suspended invocation, or
+// [ErrStateMismatch] for a state that records a step its workflow does not have, Resume returns the state
+// it was given. An answer addressed to a suspended subworkflow step itself must set
+// [ResumedStep.ReplaceNested]: it gives that step its outcome and discards its nested run. Without it, such
+// an address, typically one that lost a segment, is rejected rather than taken as a replacement.
+//
+// Every suspension a handler creates is answered, listed in the next result's Suspensions, or listed in
+// some result's [RunResult.Cancelled]. The one exception is by request: an answer with ReplaceNested
+// discards the nested run it replaces, and the suspensions in it, without listing them. What a failure does
+// to the other suspensions depends on [Config.OnError], which is the top-level runner's for the whole run
+// (a nested Config from [WithSubworkflows] cannot change it), the same for documents with and without
+// subworkflows:
+//
+//   - [OnErrorStop], the default, fails fast. The first failure, at any depth, fails its step at once,
+//     whatever else that step's invocations are doing, then every enclosing subworkflow step and the run.
+//     The run reports the failure, never [StatusSuspended], and lists in [RunResult.Cancelled] every
+//     invocation still suspended anywhere in it, those that suspended later in the same call included, in
+//     the order Suspensions uses. A host closes those pauses. A run cancelled after a failure lists them
+//     too. Such a state cannot be resumed: [Runner.Resume] fails with [ErrRunStopped], returns it
+//     unchanged, and lists its open suspensions in Cancelled again.
+//   - [OnErrorContinue] waits. A run, top-level or nested, is suspended while any invocation in it is
+//     suspended, whatever else in it failed, and lists them; once every one is answered, its failure is
+//     its outcome: the run's error, or the subworkflow step's.
+//
+// Listing and waiting are read from the state's structure: an invocation holding a nested state is looked
+// into whatever its own status, so no suspension is hidden at any depth. Under either policy, whether and
+// how a run fails does not depend on the order its suspensions are answered in, or on how the answers are
+// grouped into calls.
+//
+// A nested run's state is recorded in [RunState] on the invocation it runs for, from the moment the run
+// starts until the invocation has an outcome (and after it, under OnErrorStop, when a failure cut it off
+// with suspensions in it). So the state of a cancelled or interrupted run carries the progress of its
+// nested runs too, and resuming it does not run their finished steps again; nor does resuming a failed
+// state under OnErrorContinue. Resume rebuilds every
+// nested run the state records and continues them in the same dispatch loop as the rest of the run; a
+// nested run with no answer suspends again at once, with no handler called. The subworkflow step a nested
+// run belongs to is not admitted again: its when, valueFrom and resource expressions are not re-evaluated.
 //
 // # Loops
 //
@@ -69,7 +118,8 @@
 // it must carry the same one; [Runner.Resume] rejects any other with [ErrNoSuspension]. The injected
 // outcome advances the loop exactly as the handler's own result would have. [RunState] records the
 // iteration in flight with the input object it runs with, so a resumed or interrupted run continues it
-// with the same inputs and evaluates no expression twice. When the subworkflow a loop step runs
-// suspends, the step suspends with [SubworkflowTag] like any subworkflow step, with the iteration set;
-// the host resumes the nested run and injects its outputs for that iteration.
+// with the same inputs and evaluates no expression twice. When a loop step runs a workflow, each iteration
+// is a nested run of its own: a step suspended in it is listed under the iteration, as "refine#2/review",
+// answered by that path, and the loop continues once the iteration's nested run ends. An answer for an
+// iteration the loop has moved past is rejected with [ErrNoSuspension].
 package cwlexec

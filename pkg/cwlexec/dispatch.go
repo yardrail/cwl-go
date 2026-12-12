@@ -33,6 +33,10 @@ func (inv StepInvocation) Run(ctx context.Context) (Result, error) { return inv.
 // errRecordedTwice is the internal invariant a nested run recorded on its step a second time breaks.
 var errRecordedTwice = errors.New("cwlexec: internal error: nested run recorded twice")
 
+// errNestedNotRestored is the internal invariant an invocation holding a nested state with no loop over it
+// breaks.
+var errNestedNotRestored = errors.New("cwlexec: internal error: nested state without a nested run")
+
 // ErrUnknownInvocation reports a [DispatchLoop.Complete] for an ID the loop is not waiting on: one it never
 // handed out, or one already completed.
 var ErrUnknownInvocation = errors.New("no invocation in flight has this ID")
@@ -102,7 +106,9 @@ func newDispatchLoop(ctx context.Context, l *runLoop) *DispatchLoop {
 // those were started.
 //
 // Starting a nested run builds its plan on the goroutine that calls Pending, as [NewRunner] does for the
-// top-level run: that reads the files and directories the nested workflow's defaults name.
+// top-level run: that reads the files and directories the nested workflow's defaults name. A nested run
+// [Runner.Resume] continues from the state was built by Resume, before the loop was handed out; Pending only
+// mounts it, in plan order then scatter order, and hands out its ready invocations like any others.
 //
 // Returns nil when nothing is ready, and once the Run or Resume context is cancelled. The caller must
 // dispatch each returned invocation exactly once, and call Pending again after Complete.
@@ -259,13 +265,32 @@ func (d *DispatchLoop) finish(l *runLoop, nested *mountedRun) {
 	}
 
 	nested.closed = true
-
-	run, err := nested.loop.result()
-	result, err := subResult(nested.call, run, err)
-
 	l.nested--
-	l.record(&jobDone{step: nested.step, job: nested.job, index: nested.index, result: result, err: err})
 	l.dirty = true
+
+	// A suspended nested run keeps its state on the record, and its suspensions are listed from the run.
+	status, outputs, err := nested.loop.outcome()
+	slot := &l.state.step(nested.step.id).Jobs[nested.index]
+
+	if status == StatusSuspended {
+		slot.Status, slot.Suspension = StatusSuspended, nil
+
+		return
+	}
+
+	// A nested run failed under OnErrorStop with suspensions in it keeps its state and loop, so the run
+	// lists them as cancelled.
+	keep := err != nil && nested.loop.waiting()
+	if !keep {
+		nested.job.mounted = nil
+	}
+
+	result, err := subResult(nested.call, status, outputs, err)
+	l.record(&jobDone{step: nested.step, job: nested.job, index: nested.index, result: result, err: err})
+
+	if keep {
+		slot.Nested = nested.loop.state
+	}
 }
 
 // collectStep hands out a started step's undispatched invocations, mounting the nested runs of a step that
@@ -295,7 +320,17 @@ func (d *DispatchLoop) collectJob(
 		return false
 	}
 
-	if job.dispatched || recorded.Jobs[index].Status != "" {
+	if job.dispatched {
+		return true
+	}
+
+	if recorded.Jobs[index].Nested != nil {
+		d.remount(l, step, job, index)
+
+		return true
+	}
+
+	if recorded.Jobs[index].Status != "" {
 		return true
 	}
 
@@ -378,7 +413,38 @@ func (d *DispatchLoop) mount(l *runLoop, nested *mountedRun) error {
 	}
 
 	nested.loop = child.newLoop(newRunState(child.initialInputs(nested.call.Inputs)))
+	// Live from here on: every snapshot of l's state carries the nested run's progress.
+	l.state.step(nested.step.id).Jobs[nested.index].Nested = nested.loop.state
+
+	d.attach(l, nested)
+
+	return nil
+}
+
+// remount mounts under l the nested run Resume restored for job, the index-th invocation of step, in place
+// of starting a fresh one: no call is built for it, so the step is neither gated nor are its resources
+// selected again.
+func (d *DispatchLoop) remount(l *runLoop, step *plannedStep, job *runJob, index int) {
+	key := nestedKey{step: step.id, index: index}
+
+	nested, restored := l.restored[key]
+	if !restored {
+		panic(fmt.Errorf("%w: %s", errNestedNotRestored, append(l.runner.path.clone(), StepAddress{
+			StepID: step.id, ScatterIndex: job.index, Iteration: job.iteration,
+		})))
+	}
+
+	delete(l.restored, key)
+
+	nested.job = job
+	d.attach(l, nested)
+}
+
+// attach puts a built nested run under l, in mount order. The run is dirty, so the pass of l that attached
+// it advances it.
+func (d *DispatchLoop) attach(l *runLoop, nested *mountedRun) {
 	nested.loop.parent, nested.loop.mount = l, nested
+	nested.job.mounted = nested
 	nested.order = l.mounts
 	nested.job.dispatched = true
 	l.mounts++
@@ -387,8 +453,6 @@ func (d *DispatchLoop) mount(l *runLoop, nested *mountedRun) error {
 	// Advanced later in the same pass of l: only l's own list needs it.
 	nested.loop.dirty = true
 	l.dirtyNested = append(l.dirtyNested, nested)
-
-	return nil
 }
 
 // invocationDone is one invocation's result on its way back to [goroutineExecute].

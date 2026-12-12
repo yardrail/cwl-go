@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,13 +18,22 @@ import (
 // ErrNoProcess reports a [NewRunner] call with no process to run.
 var ErrNoProcess = errors.New("no process to run")
 
-// OnError says what a run does when a step fails.
+// OnError says what a run does when a step fails. The default, the zero value, is [OnErrorStop]. A run has
+// one policy, its top-level runner's: nested runs follow it whatever a [WithSubworkflows] config says. A run
+// must be resumed under the policy it was started with; switching policy between calls is not supported.
 type OnError string
 
 const (
-	// OnErrorStop stops scheduling new work on first failure. Zero value / default.
+	// OnErrorStop fails fast, and is the default. On the first failure, at any depth, the step it happens
+	// in fails at once, even beside invocations still suspended or in flight, and so does every enclosing
+	// step and the run: nothing new is scheduled, work already handed out runs to the end, and the run
+	// reports the failure as soon as it returns, never [StatusSuspended]. Every invocation still suspended
+	// anywhere in the run is listed in [RunResult.Cancelled]. A state that records a failure cannot be
+	// resumed: [Runner.Resume] fails with [ErrRunStopped].
 	OnErrorStop OnError = ""
-	// OnErrorContinue runs independent branches despite failures.
+	// OnErrorContinue runs independent branches despite failures, and waits: a run with a suspended
+	// invocation, at any depth, is [StatusSuspended], listing it, whatever else in it failed, until every
+	// one is answered; then it reports the failure. Nothing is ever cancelled.
 	OnErrorContinue OnError = "continue"
 )
 
@@ -71,9 +81,9 @@ type Config struct {
 	// call loop.Pending() to get ready work, run each invocation, and feed
 	// results back via loop.Complete(). It returns when there is no more
 	// work (loop.Pending() returns nil and loop.InFlight() == 0) or on error.
-	// It is called once per Run or Resume, nested runs included, and is only
-	// handed invocations that run a step handler: steps that run a workflow
-	// are run by the loop itself. Only the top-level runner's value applies.
+	// It is called once per Run or Resume, nested runs included (also those a
+	// Resume continues from the state), and is only handed invocations that
+	// run a step handler: steps that run a workflow are run by the loop itself. Only the top-level runner's value applies.
 	// Once the Run or Resume context is cancelled, Pending hands out nothing
 	// more, and the run ends with the context's error when ExecuteFunc returns.
 	ExecuteFunc func(loop *DispatchLoop) error
@@ -84,7 +94,8 @@ type Config struct {
 	MaxLoopIterations int
 }
 
-// ResumedStep supplies the outcome of a previously suspended invocation.
+// ResumedStep supplies the outcome of a previously suspended invocation. Build it with
+// [Suspension.Resumed], which copies the whole address.
 type ResumedStep struct {
 	Outputs      map[string]any // Used when Status is StatusSuccess.
 	StepID       string
@@ -92,14 +103,51 @@ type ResumedStep struct {
 	ScatterIndex []int // Empty for unscattered steps.
 	// Iteration must equal the suspended invocation's [Suspension.Iteration]: 0 unless the step is a loop.
 	Iteration int
+	// Parent addresses an invocation inside nested runs, outermost first, as [Suspension.Parent] does. Every
+	// segment must name exactly, scatter index and iteration included, a subworkflow-step invocation whose
+	// nested run has no outcome yet. Empty addresses a step of the run itself. Aimed at a suspended
+	// subworkflow step, a ResumedStep must set ReplaceNested.
+	Parent StepPath
+	// ReplaceNested must be set, and may only be set, to answer a subworkflow-step invocation that holds a
+	// nested run: the answer becomes the invocation's outcome and the nested run is discarded, with any
+	// suspensions still open in it, which are not listed anywhere.
+	ReplaceNested bool
+}
+
+// Path is the resumed invocation's full address: Parent followed by its own step, scatter index and
+// iteration. The result shares no memory with the resumed step.
+func (r *ResumedStep) Path() StepPath {
+	return append(r.Parent.clone(), StepAddress{
+		StepID: r.StepID, ScatterIndex: slices.Clone(r.ScatterIndex), Iteration: r.Iteration,
+	})
 }
 
 // RunResult is the terminal or suspended outcome of a run.
 type RunResult struct {
-	Outputs     map[string]any // Populated only on StatusSuccess.
-	Status      Status
-	Suspensions []Suspension // Non-empty iff StatusSuspended.
-	State       RunState     // Persist and hand back to [Runner.Resume].
+	Outputs map[string]any // Populated only on StatusSuccess.
+	Status  Status
+	// Suspensions are the suspended invocations, non-empty iff Status is StatusSuspended. Under
+	// OnErrorContinue a run with a suspended invocation is suspended even if a step in it failed, and the
+	// failure is reported once nothing is suspended; under OnErrorStop a failure ends the run at once and
+	// its suspensions are listed in Cancelled instead (see [OnError]). Nested runs are listed as their own
+	// suspended invocations, never as the subworkflow step they run for. The order is
+	// document order, depth first: the run's steps in plan order; within a step, its invocations in scatter
+	// order; where an invocation runs a nested run, that run's suspensions, by the same rule. It depends on
+	// the documents and the state only, never on the order work completed in, and does not change between
+	// releases.
+	Suspensions []Suspension
+	// Cancelled are the suspended invocations a failure under OnErrorStop cancelled: every invocation still
+	// suspended anywhere in the run when it failed, at any depth, including those that suspended in the
+	// same Run or Resume after the failure, in the same order as Suspensions. A host uses this to close the
+	// pauses it opened. It is also set when a run with a failure recorded is cancelled or interrupted, and
+	// on a Resume refused with [ErrRunStopped], from the state alone. Empty unless the run failed under
+	// OnErrorStop. See the package doc for what is guaranteed.
+	Cancelled []Suspension
+	// State is the run's progress, to persist and hand back to [Runner.Resume]. It carries the progress of
+	// every nested run that has no outcome yet, also when the run failed or was cancelled. Resuming a
+	// cancelled or interrupted run, or a failed one under OnErrorContinue, does not run their finished steps
+	// again; under OnErrorStop a state that records a failure cannot be resumed ([ErrRunStopped]).
+	State RunState
 }
 
 // Runner executes a CWL process. Stateless between runs.
@@ -171,22 +219,37 @@ func (r *Runner) Run(ctx context.Context, inputs map[string]any) (RunResult, err
 	return r.newLoop(newRunState(r.initialInputs(inputs))).run(ctx)
 }
 
-// Resume continues a suspended run with the supplied outcomes. May itself return suspended.
+// Resume continues a run from state with the supplied outcomes. May itself return suspended. The runner
+// must have the [OnError] policy the run was started with: switching policy between calls is not supported.
+//
+// Each [ResumedStep] is routed by its Parent to the run it addresses, at any depth, and applied as though
+// the suspended invocation's handler had just returned it; they may come in any order, and any subset of
+// the listed suspensions may be answered. The rest stay listed, with the same addresses, unless an answer
+// fails the run: under OnErrorContinue the run stays suspended while anything in it is, and under
+// OnErrorStop it fails at once, listing the rest in RunResult.Cancelled (see [OnError]). Every answer and
+// every nested state in state are checked before anything runs: an address that matches no suspended invocation
+// fails with [ErrNoSuspension]; a state, nested or not, that no longer matches its workflow, records a step
+// it does not have, or holds a null step record, fails with [ErrStateMismatch]; under OnErrorStop, a state
+// that records a failure fails with [ErrRunStopped]; and on any such error
+// RunResult.State is state itself, unchanged. A ResumedStep aimed at a suspended subworkflow step itself
+// must set ReplaceNested; it gives that step its outcome and discards its nested run.
+//
+// Every nested run state records is continued in the same dispatch loop as the rest of the run, without
+// re-evaluating its subworkflow step's when, valueFrom or resource expressions: a nested run that was
+// answered goes on, one that was not suspends again with the same suspensions. With no resumed steps,
+// Resume continues a run that was interrupted (cancelled, or failed under an executor error) where it
+// stopped, and on a suspended state returns the same suspensions and the same state.
 func (r *Runner) Resume(ctx context.Context, state RunState, resumed []ResumedStep) (RunResult, error) {
-	restored, err := state.rehydrate()
+	loop, err := r.restoreRun(ctx, state, resumed)
 	if err != nil {
-		return RunResult{Status: StatusPermanentFail, Outputs: nil, Suspensions: nil, State: state}, err
-	}
+		var cancelled []Suspension
+		if loop != nil {
+			cancelled = loop.suspensions()
+		}
 
-	loop := r.newLoop(restored)
-
-	err = loop.inject(resumed)
-	if err == nil {
-		err = loop.rehydrateSteps()
-	}
-
-	if err != nil {
-		return RunResult{Status: StatusPermanentFail, Outputs: nil, Suspensions: nil, State: loop.state.clone()}, err
+		return RunResult{
+			Status: StatusPermanentFail, Outputs: nil, Suspensions: nil, Cancelled: cancelled, State: state,
+		}, err
 	}
 
 	return loop.run(ctx)

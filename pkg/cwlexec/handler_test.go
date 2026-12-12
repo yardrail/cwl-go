@@ -431,3 +431,124 @@ func TestHandlerFunc(t *testing.T) {
 		t.Fatalf("HandlerFunc did not forward the call: %+v", result)
 	}
 }
+
+// TestSuspensionResumed pins the answer a suspension builds and the paths both report: the whole address
+// copied, nothing shared.
+func TestSuspensionResumed(t *testing.T) {
+	t.Parallel()
+
+	outputs := map[string]any{outPort: 1}
+	parent := StepPath{{StepID: stepShards, ScatterIndex: []int{2, 0}}, {StepID: stepRefine, Iteration: 3}}
+
+	cases := []struct {
+		outputs    map[string]any
+		name       string
+		status     Status
+		wantPath   string
+		suspension Suspension
+	}{
+		{
+			name:       "top level",
+			suspension: Suspension{StepID: stepID},
+			status:     StatusSuccess,
+			outputs:    outputs,
+			wantPath:   stepID,
+		},
+		{
+			name: "scatter index", suspension: Suspension{StepID: stepID, ScatterIndex: []int{1, 2}},
+			status: StatusSkipped, outputs: outputs, wantPath: stepID + "[1,2]",
+		},
+		{
+			name: "iteration", suspension: Suspension{StepID: stepID, Iteration: 4},
+			status: StatusPermanentFail, outputs: outputs, wantPath: stepID + "#4",
+		},
+		{
+			name: "inside nested runs",
+			suspension: Suspension{
+				StepID:       stepID,
+				ScatterIndex: []int{0},
+				Parent:       parent,
+				Token:        "t",
+				Payload:      []byte("p"),
+			},
+			status:   StatusSuccess,
+			outputs:  outputs,
+			wantPath: "shards[2,0]/refine#3/" + stepID + "[0]",
+		},
+		{name: "nil outputs", suspension: Suspension{StepID: stepID}, status: StatusTemporaryFail, wantPath: stepID},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			resumed := tc.suspension.Resumed(tc.status, tc.outputs)
+
+			assertDeepEqual(t, "resumed", resumed, ResumedStep{
+				Outputs:      tc.outputs,
+				StepID:       tc.suspension.StepID,
+				Status:       tc.status,
+				ScatterIndex: tc.suspension.ScatterIndex,
+				Iteration:    tc.suspension.Iteration,
+				Parent:       tc.suspension.Parent,
+			})
+			assertDeepEqual(t, "suspension path", tc.suspension.Path().String(), tc.wantPath)
+			assertDeepEqual(t, "resumed path", resumed.Path(), tc.suspension.Path())
+			assertDeepEqual(t, "address", tc.suspension.Address(), tc.suspension.Path()[len(tc.suspension.Parent)])
+		})
+	}
+}
+
+// TestSuspensionResumedSharesNothing pins that the answer, the address and the path of a suspension share no
+// memory with it.
+func TestSuspensionResumedSharesNothing(t *testing.T) {
+	t.Parallel()
+
+	suspension := Suspension{
+		StepID: stepID, ScatterIndex: []int{1}, Parent: StepPath{{StepID: stepFan, ScatterIndex: []int{2}}},
+	}
+
+	resumed := suspension.Resumed(StatusSuccess, nil)
+	resumed.ScatterIndex[0] = 9
+	resumed.Parent[0].ScatterIndex[0] = 9
+	resumed.Parent[0].StepID = "moved"
+
+	path := suspension.Path()
+	path[0].ScatterIndex[0] = 9
+	path[1].ScatterIndex[0] = 9
+
+	address := suspension.Address()
+	address.ScatterIndex[0] = 9
+
+	resumedPath := resumed.Path()
+	resumedPath[1].ScatterIndex[0] = 7
+
+	assertDeepEqual(t, "suspension", suspension, Suspension{
+		StepID: stepID, ScatterIndex: []int{1}, Parent: StepPath{{StepID: stepFan, ScatterIndex: []int{2}}},
+	})
+	assertDeepEqual(t, "resumed scatter index", resumed.ScatterIndex, []int{9})
+}
+
+// TestSuspendFillsTheWholeAddress pins that StepCall.Suspend addresses the suspension with the call's own
+// path, Parent included, sharing no memory with the call.
+func TestSuspendFillsTheWholeAddress(t *testing.T) {
+	t.Parallel()
+
+	call := &StepCall{
+		StepID:       stepID,
+		ScatterIndex: []int{1},
+		Iteration:    2,
+		Parent:       StepPath{{StepID: stepFan, ScatterIndex: []int{3}}},
+	}
+
+	result, err := call.Suspend("t", nil)
+	if err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+
+	assertDeepEqual(t, "path", result.Suspension.Path(), call.Path())
+
+	result.Suspension.Parent[0].ScatterIndex[0] = 9
+
+	assertDeepEqual(t, "call parent", call.Parent, StepPath{{StepID: stepFan, ScatterIndex: []int{3}}})
+}

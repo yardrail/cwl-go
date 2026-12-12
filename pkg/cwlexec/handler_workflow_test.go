@@ -2,7 +2,6 @@ package cwlexec
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"reflect"
@@ -358,118 +357,36 @@ func TestSubworkflowHonoursCancellation(t *testing.T) {
 	}
 }
 
-// The token and payload the nested leaf handler suspends with, which must reach the caller untouched
-// through the outer suspension's payload.
+// The token and payload the nested leaf handler suspends with, which must reach the caller untouched.
 const (
 	leafToken   = "waiting-on-a-human"
 	leafPayload = "opaque"
 )
 
-// suspendingNesting builds a run whose subworkflow's only step suspends, and drives it to the
-// suspension. It returns the outer runner, the registry it dispatches through, and the outer result.
-func suspendingNesting(t *testing.T) (*Runner, *Registry, RunResult) {
-	t.Helper()
-
-	registry := testRegistry(func(_ context.Context, call *StepCall) (Result, error) {
-		return call.Suspend(leafToken, []byte(leafPayload))
-	})
-
-	outer := mustRunner(t, outerSpec(subWorkflow(subURI, nil), nil), registry, nil)
-
-	return outer, registry, runNested(t, outer, object(subIn, valueOne))
+// suspendLeaf suspends every call with leafToken and leafPayload.
+func suspendLeaf(_ context.Context, call *StepCall) (Result, error) {
+	return call.Suspend(leafToken, []byte(leafPayload))
 }
 
 func TestSubworkflowSuspensionPropagates(t *testing.T) {
 	t.Parallel()
 
-	_, _, result := suspendingNesting(t)
+	outer := mustRunner(t, outerSpec(subWorkflow(subURI, nil), nil), testRegistry(suspendLeaf), nil)
+	result := runNested(t, outer, object(subIn, valueOne))
 
 	if result.Status != StatusSuspended || len(result.Suspensions) != 1 {
 		t.Fatalf("status = %q with %d suspensions, want one suspension", result.Status, len(result.Suspensions))
 	}
 
-	// The outer run suspends under the outer step's own address: the nested run's step names mean
-	// nothing to it.
+	// The nested leaf is listed itself, under the outer step's invocation, with its own token and payload.
 	waiting := result.Suspensions[0]
-	if waiting.StepID != stepNested || waiting.Token != SubworkflowTag {
-		t.Fatalf("suspension = %+v, want the outer step's own address and %q", waiting, SubworkflowTag)
-	}
-
-	nested, err := DecodeSubworkflowSuspension(waiting.Payload)
-	if err != nil {
-		t.Fatalf("DecodeSubworkflowSuspension: %v", err)
-	}
-
-	if len(nested.Suspensions) != 1 || nested.Suspensions[0].StepID != subStep {
-		t.Fatalf("nested suspensions = %+v, want the nested run's own step", nested.Suspensions)
-	}
-
-	if nested.Suspensions[0].Token != leafToken || string(nested.Suspensions[0].Payload) != leafPayload {
-		t.Fatalf("nested suspension = %+v, want the leaf handler's own token and payload", nested.Suspensions[0])
-	}
+	assertDeepEqual(t, "suspension", waiting, Suspension{
+		StepID: subStep, Token: leafToken, Payload: []byte(leafPayload), Parent: StepPath{{StepID: stepNested}},
+	})
 }
 
-func TestSubworkflowSuspensionResumesThroughTheCaller(t *testing.T) {
-	t.Parallel()
-
-	outer, registry, result := suspendingNesting(t)
-
-	nested, err := DecodeSubworkflowSuspension(result.Suspensions[0].Payload)
-	if err != nil {
-		t.Fatalf("DecodeSubworkflowSuspension: %v", err)
-	}
-
-	// Step two of the documented recipe: the caller drives the nested run to completion itself,
-	// because a resumed invocation is never dispatched to its handler again.
-	inner, err := NewRunner(t.Context(), subWorkflow(subURI, nil), registry, nil)
-	if err != nil {
-		t.Fatalf("NewRunner over the subworkflow: %v", err)
-	}
-
-	resumedInner, err := inner.Resume(t.Context(), nested.State, []ResumedStep{{
-		StepID:  subStep,
-		Status:  StatusSuccess,
-		Outputs: object(portA, valueOne),
-	}})
-	if err != nil {
-		t.Fatalf("Resume of the nested run: %v", err)
-	}
-
-	if resumedInner.Status != StatusSuccess || resumedInner.Outputs[portA] != valueOne {
-		t.Fatalf("nested resume = %+v, want the nested run's outputs", resumedInner)
-	}
-
-	// Step three: the nested outputs are injected into the outer run as that step's outcome.
-	resumedOuter, err := outer.Resume(t.Context(), result.State, []ResumedStep{{
-		StepID:  stepNested,
-		Status:  StatusSuccess,
-		Outputs: resumedInner.Outputs,
-	}})
-	if err != nil {
-		t.Fatalf("Resume of the outer run: %v", err)
-	}
-
-	if resumedOuter.Status != StatusSuccess || resumedOuter.Outputs[portFinal] != valueOne {
-		t.Fatalf("outer resume = %+v, want the nested outputs carried through", resumedOuter)
-	}
-}
-
-func TestSuspendNestedRejectsAnUnrecordablePayload(t *testing.T) {
-	t.Parallel()
-
-	// A run state holding a value JSON cannot represent cannot be handed to a caller to persist,
-	// and pretending the step merely failed to suspend would lose the wait.
-	run := RunResult{Status: StatusSuspended, State: *newRunState(object(subIn, make(chan int)))}
-
-	result, err := suspendNested(subCall(nil, nil), run)
-
-	if err == nil || result.Status != StatusPermanentFail {
-		t.Fatalf("result = %+v, err = %v; want a permanent failure", result, err)
-	}
-
-	assertNames(t, err, "recording a nested suspension")
-}
-
+// TestSubResultMapsEveryRunStatus pins the outcome a finished nested run gives its subworkflow step. A
+// suspended nested run is never finished with, so suspended is no usable outcome either.
 func TestSubResultMapsEveryRunStatus(t *testing.T) {
 	t.Parallel()
 
@@ -484,6 +401,7 @@ func TestSubResultMapsEveryRunStatus(t *testing.T) {
 		{name: "permanent", status: StatusPermanentFail, err: sentinel, want: StatusPermanentFail},
 		{name: "temporary", status: StatusTemporaryFail, err: sentinel, want: StatusTemporaryFail},
 		{name: "skipped", status: StatusSkipped, want: StatusPermanentFail},
+		{name: "suspended", status: StatusSuspended, want: StatusPermanentFail},
 		{name: "unknown", status: "wat", want: StatusPermanentFail},
 		{name: "failed without an error", status: StatusPermanentFail, want: StatusPermanentFail},
 	}
@@ -492,9 +410,7 @@ func TestSubResultMapsEveryRunStatus(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			run := RunResult{Status: tc.status}
-
-			result, err := subResult(subCall(nil, nil), run, tc.err)
+			result, err := subResult(subCall(nil, nil), tc.status, nil, tc.err)
 
 			if result.Status != tc.want {
 				t.Fatalf("status = %q, want %q", result.Status, tc.want)
@@ -506,44 +422,9 @@ func TestSubResultMapsEveryRunStatus(t *testing.T) {
 
 			if tc.err == nil {
 				assertNames(t, err, string(tc.status))
+				assertErrorIs(t, "subResult", err, ErrSubworkflowStatus)
 			}
 		})
-	}
-}
-
-func TestDecodeSubworkflowSuspensionRejectsRubbish(t *testing.T) {
-	t.Parallel()
-
-	rubbish := []struct {
-		wantIs  error
-		name    string
-		payload string
-	}{
-		{name: "truncated JSON", payload: "{"},
-		{name: "no state", payload: `{}`, wantIs: ErrSubworkflowPayload},
-		{name: "null state", payload: `{"state":null,"suspensions":[]}`, wantIs: ErrSubworkflowPayload},
-	}
-
-	for _, tc := range rubbish {
-		_, err := DecodeSubworkflowSuspension([]byte(tc.payload))
-		if err == nil {
-			t.Fatalf("%s: a payload that is not this handler's must not decode", tc.name)
-		}
-
-		if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
-			t.Fatalf("%s: error = %v, want %v", tc.name, err, tc.wantIs)
-		}
-	}
-
-	// An empty payload decodes to an empty snapshot rather than failing, so a caller reading a
-	// suspension recorded before anything waited is not told the payload is corrupt.
-	decoded, err := DecodeSubworkflowSuspension([]byte(`{"state":{"version":1}}`))
-	if err != nil {
-		t.Fatalf("DecodeSubworkflowSuspension: %v", err)
-	}
-
-	if len(decoded.Suspensions) != 0 {
-		t.Fatalf("suspensions = %+v, want none", decoded.Suspensions)
 	}
 }
 
@@ -690,22 +571,4 @@ func TestNewChildRunnerExtendsTheAncestorChain(t *testing.T) {
 
 	_, err = childOf(first)
 	assertErrorIs(t, "a workflow already in the chain", err, ErrSubworkflowCycle)
-}
-
-func TestSubworkflowPayloadIsAStableWireShape(t *testing.T) {
-	t.Parallel()
-
-	encoded, err := json.Marshal(subworkflowPayload{
-		State:       newRunState(object(subIn, valueOne)),
-		Suspensions: wireSuspensions([]Suspension{{StepID: subStep, Token: "t", ScatterIndex: []int{1}}}),
-	})
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-
-	for _, key := range []string{`"state"`, `"suspensions"`, `"stepId"`, `"scatterIndex"`} {
-		if !strings.Contains(string(encoded), key) {
-			t.Fatalf("payload %s does not carry %s", encoded, key)
-		}
-	}
 }

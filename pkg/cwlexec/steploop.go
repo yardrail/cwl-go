@@ -17,7 +17,9 @@ import (
 // [loopState], the next input object is built from the loop rules, and the condition decides whether
 // the slot goes back to pending or receives the aggregate. The step still publishes its outputs once.
 // The input object of the iteration in flight is persisted, so a resumed or interrupted run continues
-// that iteration with the same inputs and evaluates no expression twice.
+// that iteration with the same inputs and evaluates no expression twice. When the step runs a workflow,
+// the nested run of the iteration in flight records its state on the slot, and re-arming the slot drops it:
+// each iteration is a nested run of its own.
 
 // DefaultMaxLoopIterations is the iteration cap a zero [Config.MaxLoopIterations] stands for.
 const DefaultMaxLoopIterations = 1000
@@ -174,6 +176,38 @@ func (l *runLoop) settle(step *plannedStep, recorded *stepState) {
 	l.finishIfComplete(step, recorded)
 }
 
+// failsFast fails a step under OnErrorStop as soon as one of its invocations failed, whatever the others
+// are doing, and reports whether it did. It looks at every invocation of the step, so it is for a step
+// restored from a snapshot; a completion uses [runLoop.failsFastOn].
+func (l *runLoop) failsFast(step *plannedStep, recorded *stepState) bool {
+	if l.runner.cfg.OnError == OnErrorContinue || recorded.Status != "" {
+		return false
+	}
+
+	status, failure := l.jobsOutcome(step, recorded)
+	if failure == nil {
+		return false
+	}
+
+	l.failStepWith(step, recorded, status, failure)
+
+	return true
+}
+
+// failsFastOn fails a step under OnErrorStop when its index-th invocation, just recorded, failed, and
+// reports whether it did: only that invocation can newly fail the step. The step's worst failure is still
+// taken once all its invocations are final.
+func (l *runLoop) failsFastOn(step *plannedStep, recorded *stepState, index int) bool {
+	status := recorded.Jobs[index].Status
+	if l.runner.cfg.OnError == OnErrorContinue || recorded.Status != "" || !failed(status) {
+		return false
+	}
+
+	l.failStepWith(step, recorded, status, l.jobError(step, recorded, index))
+
+	return true
+}
+
 // awaitingFold reports a loop iteration that produced outputs the loop has not consumed yet.
 func awaitingFold(step *plannedStep, recorded *stepState) bool {
 	if step.loop == nil || recorded.Loop == nil || recorded.Loop.Done || len(recorded.Jobs) != 1 {
@@ -226,9 +260,9 @@ func (l *runLoop) advanceLoop(step *plannedStep, recorded *stepState) error {
 
 	state.Iteration++
 	state.Inputs = next
-	*slot = jobState{Outputs: nil, Suspension: nil, Status: "", Error: "", Index: nil}
+	*slot = jobState{Outputs: nil, Suspension: nil, Status: "", Error: "", Index: nil, Nested: nil}
 	l.jobs[step.id] = []runJob{{
-		inputs: invocation, index: nil, err: nil, iteration: state.Iteration, dispatched: false,
+		inputs: invocation, index: nil, err: nil, iteration: state.Iteration, dispatched: false, mounted: nil,
 	}}
 
 	return nil
@@ -246,7 +280,7 @@ func (l *runLoop) restartLoop(step *plannedStep, recorded *stepState) error {
 	}
 
 	l.jobs[step.id] = []runJob{{
-		inputs: invocation, index: nil, err: nil, iteration: recorded.Loop.Iteration, dispatched: false,
+		inputs: invocation, index: nil, err: nil, iteration: recorded.Loop.Iteration, dispatched: false, mounted: nil,
 	}}
 
 	return nil

@@ -102,3 +102,54 @@ func wideScatter(b *testing.B, width int) wideRun {
 
 	return wideRun{runner: runner, inputs: object(subIn, shards)}
 }
+
+// BenchmarkResumeOneOfManySuspendedShards measures a Resume answering one shard of a scatter whose every
+// shard runs a two-step workflow that suspends at its first step: Resume rebuilds every suspended nested
+// run from the state, so the others can be listed again, and continues the answered one.
+func BenchmarkResumeOneOfManySuspendedShards(b *testing.B) {
+	for _, width := range []int{100, 2000} {
+		b.Run(strconv.Itoa(width), func(b *testing.B) {
+			runner, suspended := suspendedShards(b, width)
+			answers := []ResumedStep{suspended.Suspensions[0].Resumed(StatusSuccess, object(portA, "0"))}
+
+			b.ReportAllocs()
+
+			for b.Loop() {
+				result, err := runner.Resume(context.Background(), suspended.State, answers)
+				if err != nil || len(result.Suspensions) != width-1 {
+					b.Fatalf("Resume: %d suspensions, %v", len(result.Suspensions), err)
+				}
+			}
+		})
+	}
+}
+
+// suspendedShards runs a width-way scatter over review → work, suspended at every shard's review.
+func suspendedShards(b *testing.B, width int) (*Runner, RunResult) {
+	b.Helper()
+
+	shards := make([]any, 0, width)
+	for shard := range width {
+		shards = append(shards, strconv.Itoa(shard))
+	}
+
+	fixture := scatterReview(0)
+	recorder := &callRecorder{}
+
+	runner, err := NewRunner(
+		context.Background(),
+		buildWorkflow(fixture.spec),
+		testRegistry(fixture.handler(recorder)),
+		nil,
+	)
+	if err != nil {
+		b.Fatalf("NewRunner: %v", err)
+	}
+
+	suspended, err := runner.Run(context.Background(), object(subIn, shards))
+	if err != nil {
+		b.Fatalf("Run: %v", err)
+	}
+
+	return runner, suspended
+}

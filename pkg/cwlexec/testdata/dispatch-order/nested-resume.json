@@ -1,0 +1,6 @@
+{"segments": [
+    {"batches": [["gate","nested/inner"]], "suspensions": ["gate","nested/inner"],
+     "state": {"inputs":{"x":"one"},"steps":{"gate":{"jobs":[{"suspension":{"stepId":"gate","token":"waiting-on-a-human","payload":"Im9uZSI="},"status":"suspended"}],"started":true},"nested":{"jobs":[{"status":"suspended","nested":{"inputs":{"x":"one"},"steps":{"inner":{"jobs":[{"suspension":{"stepId":"inner","token":"waiting-on-a-human","payload":"Im9uZSI="},"status":"suspended"}],"started":true}},"version":2}}],"started":true},"tail":{}},"version":2}},
+    {"batches": [["tail"]], "suspensions": null,
+     "state": {"inputs":{"x":"one"},"steps":{"gate":{"outputs":{"a":"one"},"status":"success","jobs":[{"outputs":{"a":"one"},"status":"success"}],"started":true},"nested":{"outputs":{"a":"one"},"status":"success","jobs":[{"outputs":{"a":"one"},"status":"success"}],"started":true},"tail":{"outputs":{"a":"one+one"},"status":"success","jobs":[{"outputs":{"a":"one+one"},"status":"success"}],"started":true}},"version":2}}
+]}

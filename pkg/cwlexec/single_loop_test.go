@@ -474,31 +474,26 @@ func TestRegisteringAWorkflowHandlerIsRejected(t *testing.T) {
 	NewRegistry().Register(Class(cwlcore.ClassWorkflow), HandlerFunc(echoLeafCall))
 }
 
-// TestNestedSuspensionUnderExecuteFunc pins that a nested suspension still reaches the host as one
-// SubworkflowTag suspension of the subworkflow step through the single dispatch loop, and resumes flat.
+// TestNestedSuspensionUnderExecuteFunc pins that nested suspensions reach the host through the single
+// dispatch loop as the leaves that suspended, each under its shard, and resume by path in any order.
 func TestNestedSuspensionUnderExecuteFunc(t *testing.T) {
 	t.Parallel()
 
-	registry := testRegistry(func(_ context.Context, call *StepCall) (Result, error) {
-		return call.Suspend(leafToken, []byte(leafPayload))
-	})
-	runner := mustRunner(t, outerSpec(subWorkflow(subURI, nil), []string{subIn}), registry,
+	runner := mustRunner(t, outerSpec(subWorkflow(subURI, nil), []string{subIn}), testRegistry(suspendLeaf),
 		&Config{ExecuteFunc: serialExecutor()})
 
 	suspended := mustRun(t, runner, object(subIn, list(valueOne, valueTwo)))
 
 	got := make([]string, 0, len(suspended.Suspensions))
 	for _, waiting := range suspended.Suspensions {
-		got = append(got, invocationLabel(waiting.StepID, waiting.ScatterIndex, waiting.Iteration)+" "+waiting.Token)
+		got = append(got, waiting.Path().String()+" "+waiting.Token)
 	}
 
-	assertDeepEqual(t, "suspensions", got, []string{"nested[0] " + SubworkflowTag, "nested[1] " + SubworkflowTag})
+	assertDeepEqual(t, "suspensions", got, []string{"nested[0]/inner " + leafToken, "nested[1]/inner " + leafToken})
 
 	resumed := make([]ResumedStep, 0, 2)
 	for _, index := range []int{1, 0} {
-		resumed = append(resumed, ResumedStep{
-			StepID: stepNested, ScatterIndex: []int{index}, Status: StatusSuccess, Outputs: object(portA, int64(index)),
-		})
+		resumed = append(resumed, suspended.Suspensions[index].Resumed(StatusSuccess, object(portA, int64(index))))
 	}
 
 	result, err := runner.Resume(t.Context(), roundTrip(t, suspended.State), resumed)

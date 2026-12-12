@@ -30,8 +30,20 @@ func (inv StepInvocation) Path() StepPath { return inv.path.clone() }
 // context).
 func (inv StepInvocation) Run(ctx context.Context) (Result, error) { return inv.fn(ctx) }
 
+// ErrInternal reports a broken internal invariant of the engine: a bug in cwlexec, not in the document,
+// the state or the host. The engine never panics on one: the [Runner.Run] or [Runner.Resume] call that
+// found it returns an error wrapping ErrInternal and naming the step path, with the state it started from
+// (for Resume, the state it was given), and its [DispatchLoop] hands out nothing more. The engine records
+// such a fault apart from the run's error, so a handler's error that wraps ErrInternal (one passed up from
+// an inner Runner, say) is an ordinary step failure.
+var ErrInternal = errors.New("cwlexec: internal error")
+
 // errRecordedTwice is the internal invariant a nested run recorded on its step a second time breaks.
-var errRecordedTwice = errors.New("cwlexec: internal error: nested run recorded twice")
+var errRecordedTwice = fmt.Errorf("%w: nested run recorded twice", ErrInternal)
+
+// errNestedNotRestored is the internal invariant an invocation holding a nested state with no loop over it
+// breaks.
+var errNestedNotRestored = fmt.Errorf("%w: nested state without a nested run", ErrInternal)
 
 // ErrUnknownInvocation reports a [DispatchLoop.Complete] for an ID the loop is not waiting on: one it never
 // handed out, or one already completed.
@@ -53,6 +65,8 @@ type DispatchLoop struct {
 	cancelled func() error
 	// err is the context error that stopped the loop advancing; nil while it runs.
 	err error
+	// fault is the broken internal invariant that stopped the loop, wrapping [ErrInternal]; nil while it runs.
+	fault error
 	// completions are the invocations in flight, by ID; an entry goes when its invocation completes.
 	completions map[int]func(Result, error)
 	// held are the runs with ready invocations MaxParallel held back, in the order they were held.
@@ -86,6 +100,7 @@ func newDispatchLoop(ctx context.Context, l *runLoop) *DispatchLoop {
 		},
 		cancelled:   ctx.Err,
 		err:         nil,
+		fault:       nil,
 		completions: make(map[int]func(Result, error)),
 		held:        nil,
 		nextID:      0,
@@ -102,14 +117,18 @@ func newDispatchLoop(ctx context.Context, l *runLoop) *DispatchLoop {
 // those were started.
 //
 // Starting a nested run builds its plan on the goroutine that calls Pending, as [NewRunner] does for the
-// top-level run: that reads the files and directories the nested workflow's defaults name.
+// top-level run: that reads the files and directories the nested workflow's defaults name. A nested run
+// [Runner.Resume] continues from the state was built by Resume, before the loop was handed out; Pending only
+// mounts it, in plan order then scatter order, and hands out its ready invocations like any others.
 //
-// Returns nil when nothing is ready, and once the Run or Resume context is cancelled. The caller must
-// dispatch each returned invocation exactly once, and call Pending again after Complete.
+// Returns nil when nothing is ready, once the Run or Resume context is cancelled, and once the loop found a
+// broken internal invariant ([ErrInternal]): then it hands out nothing more, not even the invocations it
+// was preparing, and the Run or Resume call fails. The caller must dispatch each returned invocation
+// exactly once, and call Pending again after Complete.
 func (d *DispatchLoop) Pending() []StepInvocation {
 	var batch []StepInvocation
 
-	for d.err == nil {
+	for d.err == nil && d.fault == nil {
 		d.wakeHeld()
 
 		if !d.l.dirty {
@@ -117,6 +136,12 @@ func (d *DispatchLoop) Pending() []StepInvocation {
 		}
 
 		d.advance(d.l, &batch)
+	}
+
+	if d.fault != nil {
+		d.retract(batch)
+
+		return nil
 	}
 
 	return batch
@@ -138,6 +163,33 @@ func (d *DispatchLoop) Complete(id int, result Result, err error) {
 
 // InFlight returns how many invocations, at any depth, have been dispatched but not yet completed.
 func (d *DispatchLoop) InFlight() int { return d.inFlight }
+
+// retract takes back invocations prepared but never handed out, so InFlight counts only those a caller
+// holds.
+func (d *DispatchLoop) retract(batch []StepInvocation) {
+	for _, invocation := range batch {
+		delete(d.completions, invocation.id)
+		d.inFlight--
+	}
+}
+
+// internalError records a broken internal invariant: the loop advances nothing more.
+func (d *DispatchLoop) internalError(fault error) {
+	if d.fault == nil {
+		d.fault = fault
+		d.l.fault = fault
+	}
+}
+
+// stopped is why the loop stopped advancing: a broken internal invariant, or the context's error; nil while
+// it runs.
+func (d *DispatchLoop) stopped() error {
+	if d.fault != nil {
+		return d.fault
+	}
+
+	return d.err
+}
 
 // capacity is how many more invocations MaxParallel lets the loop hand out; negative when unbounded.
 func (d *DispatchLoop) capacity() int {
@@ -175,7 +227,7 @@ func (d *DispatchLoop) wakeHeld() {
 func (d *DispatchLoop) advance(l *runLoop, batch *[]StepInvocation) {
 	for l.dirty {
 		d.err = d.cancelled()
-		if d.err != nil {
+		if d.stopped() != nil {
 			return
 		}
 
@@ -255,17 +307,56 @@ func (d *DispatchLoop) collect(l *runLoop, batch *[]StepInvocation) {
 // closed run is never advanced or recorded again.
 func (d *DispatchLoop) finish(l *runLoop, nested *mountedRun) {
 	if nested.closed {
-		panic(fmt.Errorf("%w: %s", errRecordedTwice, nested.call.Path()))
+		d.internalError(fmt.Errorf("%w: %s", errRecordedTwice, nested.call.Path()))
+
+		return
+	}
+
+	out := nested.loop.outcome()
+	if out.fault != nil {
+		d.internalError(out.fault)
+
+		return
+	}
+
+	// A nested run failed under OnErrorStop with suspensions in it keeps its state and loop, so the run
+	// lists them as cancelled.
+	keep := false
+
+	if out.err != nil {
+		var fault error
+
+		keep, fault = nested.loop.waiting()
+		if fault != nil {
+			d.internalError(fault)
+
+			return
+		}
 	}
 
 	nested.closed = true
-
-	run, err := nested.loop.result()
-	result, err := subResult(nested.call, run, err)
-
 	l.nested--
-	l.record(&jobDone{step: nested.step, job: nested.job, index: nested.index, result: result, err: err})
 	l.dirty = true
+
+	// A suspended nested run keeps its state on the record, and its suspensions are listed from the run.
+	slot := &l.state.step(nested.step.id).Jobs[nested.index]
+
+	if out.status == StatusSuspended {
+		slot.Status, slot.Suspension = StatusSuspended, nil
+
+		return
+	}
+
+	if !keep {
+		nested.job.mounted = nil
+	}
+
+	result, err := subResult(nested.call, out.status, out.outputs, out.err)
+	l.record(&jobDone{step: nested.step, job: nested.job, index: nested.index, result: result, err: err})
+
+	if keep {
+		slot.Nested = nested.loop.state
+	}
 }
 
 // collectStep hands out a started step's undispatched invocations, mounting the nested runs of a step that
@@ -291,11 +382,21 @@ func (d *DispatchLoop) collectStep(l *runLoop, step *plannedStep, batch *[]StepI
 func (d *DispatchLoop) collectJob(
 	l *runLoop, step *plannedStep, recorded *stepState, job *runJob, index int, batch *[]StepInvocation,
 ) bool {
-	if l.halted() || recorded.Status != "" {
+	if l.halted() || recorded.Status != "" || d.fault != nil {
 		return false
 	}
 
-	if job.dispatched || recorded.Jobs[index].Status != "" {
+	if job.dispatched {
+		return true
+	}
+
+	if recorded.Jobs[index].Nested != nil {
+		d.remount(l, step, job, index)
+
+		return true
+	}
+
+	if recorded.Jobs[index].Status != "" {
 		return true
 	}
 
@@ -378,7 +479,40 @@ func (d *DispatchLoop) mount(l *runLoop, nested *mountedRun) error {
 	}
 
 	nested.loop = child.newLoop(newRunState(child.initialInputs(nested.call.Inputs)))
+	// Live from here on: every snapshot of l's state carries the nested run's progress.
+	l.state.step(nested.step.id).Jobs[nested.index].Nested = nested.loop.state
+
+	d.attach(l, nested)
+
+	return nil
+}
+
+// remount mounts under l the nested run Resume restored for job, the index-th invocation of step, in place
+// of starting a fresh one: no call is built for it, so the step is neither gated nor are its resources
+// selected again.
+func (d *DispatchLoop) remount(l *runLoop, step *plannedStep, job *runJob, index int) {
+	key := nestedKey{step: step.id, index: index}
+
+	nested, restored := l.restored[key]
+	if !restored {
+		d.internalError(fmt.Errorf("%w: %s", errNestedNotRestored, append(l.runner.path.clone(), StepAddress{
+			StepID: step.id, ScatterIndex: job.index, Iteration: job.iteration,
+		})))
+
+		return
+	}
+
+	delete(l.restored, key)
+
+	nested.job = job
+	d.attach(l, nested)
+}
+
+// attach puts a built nested run under l, in mount order. The run is dirty, so the pass of l that attached
+// it advances it.
+func (d *DispatchLoop) attach(l *runLoop, nested *mountedRun) {
 	nested.loop.parent, nested.loop.mount = l, nested
+	nested.job.mounted = nested
 	nested.order = l.mounts
 	nested.job.dispatched = true
 	l.mounts++
@@ -387,8 +521,6 @@ func (d *DispatchLoop) mount(l *runLoop, nested *mountedRun) error {
 	// Advanced later in the same pass of l: only l's own list needs it.
 	nested.loop.dirty = true
 	l.dirtyNested = append(l.dirtyNested, nested)
-
-	return nil
 }
 
 // invocationDone is one invocation's result on its way back to [goroutineExecute].
@@ -408,8 +540,10 @@ func goroutineExecute(ctx context.Context, loop *DispatchLoop) error {
 
 	for {
 		pending := loop.Pending()
-		if loop.err != nil {
-			return loop.err
+
+		err := loop.stopped()
+		if err != nil {
+			return err
 		}
 
 		if len(pending) == 0 && loop.InFlight() == 0 {

@@ -115,11 +115,11 @@ func execute(
 		return nil, err
 	}
 
-	return outputsFromResult(result)
+	return outputsFromResult(&result)
 }
 
 // outputsFromResult extracts the output object from a run result.
-func outputsFromResult(result cwlexec.RunResult) (map[string]any, error) {
+func outputsFromResult(result *cwlexec.RunResult) (map[string]any, error) {
 	if result.Status != cwlexec.StatusSuccess {
 		return nil, fmt.Errorf("%w: it ended with status %q and no explanation", errRun, result.Status)
 	}

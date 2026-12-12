@@ -2,6 +2,8 @@ package cwlexec
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
@@ -75,87 +77,6 @@ func assertNestedLeafCalls(t *testing.T, log *callLog) {
 	assertInt(t, "distinct leaf output directories", len(dirs), 3)
 }
 
-func TestLoopOverSubworkflowSuspendsPerIteration(t *testing.T) {
-	t.Parallel()
-
-	log := &callLog{}
-	registry := logged(log, func(log *callLog, call *StepCall) (Result, error) {
-		if intOf(call.Inputs[subIn]) == 2 {
-			return call.Suspend(leafToken, []byte(leafPayload))
-		}
-
-		return leafCountUp(log, call)
-	})
-
-	outer := mustRunner(t, nestedLoopSpec(cwlcore.LoopAllIterations), registry, nil)
-	suspended := runNested(t, outer, object(subIn, int64(1)))
-
-	if suspended.Status != StatusSuspended || len(suspended.Suspensions) != 1 {
-		t.Fatalf("result = %+v, want one suspension", suspended)
-	}
-
-	waiting := suspended.Suspensions[0]
-	if waiting.StepID != stepNested || waiting.Iteration != 2 || waiting.Token != SubworkflowTag {
-		t.Fatalf("suspension = %+v, want iteration 2 of %q as a subworkflow suspension", waiting, stepNested)
-	}
-
-	outputs := resumeNestedLeaf(t, registry, waiting.Payload)
-
-	// The nested outputs are injected into the outer run as iteration 2's outcome.
-	result, err := outer.Resume(t.Context(), roundTrip(t, suspended.State), []ResumedStep{{
-		StepID: stepNested, Iteration: 2, Status: StatusSuccess, Outputs: outputs,
-	}})
-	if err != nil {
-		t.Fatalf("Resume of the outer run: %v", err)
-	}
-
-	assertDeepEqual(t, "final", integral(result.Outputs[portFinal]), countingFrom2(4))
-
-	// Iteration 3 was a fresh nested run: the leaf ran for x = 1, 2 (suspending) and 3.
-	assertDeepEqual(t, "leaf inputs", integral(leafInputs(log)), list(int64(1), int64(2), int64(3)))
-}
-
-// resumeNestedLeaf resumes the nested run a SubworkflowTag payload records, answering its leaf with a = 3,
-// the way a host does by hand, and returns the nested run's outputs.
-func resumeNestedLeaf(t *testing.T, registry *Registry, payload []byte) map[string]any {
-	t.Helper()
-
-	nested, err := DecodeSubworkflowSuspension(payload)
-	if err != nil {
-		t.Fatalf("DecodeSubworkflowSuspension: %v", err)
-	}
-
-	if len(nested.Suspensions) != 1 || nested.Suspensions[0].StepID != subStep || nested.Suspensions[0].Iteration != 0 {
-		t.Fatalf("nested suspensions = %+v, want the leaf, which is not a loop", nested.Suspensions)
-	}
-
-	inner, err := NewRunner(t.Context(), subWorkflow(subURI, nil), registry, nil)
-	if err != nil {
-		t.Fatalf("NewRunner over the subworkflow: %v", err)
-	}
-
-	resumed, err := inner.Resume(context.WithoutCancel(t.Context()), nested.State, []ResumedStep{{
-		StepID: subStep, Status: StatusSuccess, Outputs: object(portA, int64(3)),
-	}})
-	if err != nil || resumed.Status != StatusSuccess {
-		t.Fatalf("Resume of the nested run = %+v, %v", resumed, err)
-	}
-
-	return resumed.Outputs
-}
-
-// leafInputs lists the x every leaf call saw, in order.
-func leafInputs(log *callLog) []any {
-	leaves := log.of(subStep)
-	seen := make([]any, 0, len(leaves))
-
-	for _, leaf := range leaves {
-		seen = append(seen, leaf.Inputs[subIn])
-	}
-
-	return seen
-}
-
 // endlessLoopWorkflow is subWorkflow(base, nil) with its step looping while true: x <- a.
 func endlessLoopWorkflow(base string) *cwlcore.Workflow {
 	sub := subWorkflow(base, nil)
@@ -214,6 +135,132 @@ func TestNestedLoopLimitIsInherited(t *testing.T) {
 			_, err := outer.Run(ctx, object(subIn, int64(1)))
 			assertErrorIs(t, "Run", err, ErrLoopLimit)
 			assertInt(t, "leaf calls", len(log.of(subStep)), tc.wantCalls)
+		})
+	}
+}
+
+// suspendingLoopCase is a row of TestLoopOverASuspendingBody.
+type suspendingLoopCase struct {
+	wantFinal  any
+	name       string
+	method     cwlcore.LoopOutputMethod
+	suspendIn  []int // the iterations whose review suspends
+	wantListed [][]string
+}
+
+// TestLoopOverASuspendingBody pins a loop whose body is a workflow that suspends: each iteration is a nested
+// run of its own, listed as refine#k/review while it waits, and the loop continues after each answer, with
+// the outputs of a run in which nothing suspended. Every leaf runs once per iteration, in a directory of its
+// own, and no nested state is left behind.
+func TestLoopOverASuspendingBody(t *testing.T) {
+	t.Parallel()
+
+	every := [][]string{{pathRefine1}, {pathRefine2}, {pathRefine3}}
+	cases := []suspendingLoopCase{
+		{
+			name: "every iteration, last", method: cwlcore.LoopLastIteration, suspendIn: []int{1, 2, 3},
+			wantListed: every, wantFinal: int64(3),
+		},
+		{
+			name: "every iteration, all", method: cwlcore.LoopAllIterations, suspendIn: []int{1, 2, 3},
+			wantListed: every, wantFinal: list(int64(1), int64(2), int64(3)),
+		},
+		{
+			name: "second only", method: cwlcore.LoopAllIterations, suspendIn: []int{2},
+			wantListed: [][]string{{pathRefine2}}, wantFinal: list(int64(1), int64(2), int64(3)),
+		},
+		{
+			name: "last only", method: cwlcore.LoopLastIteration, suspendIn: []int{3},
+			wantListed: [][]string{{pathRefine3}}, wantFinal: int64(3),
+		},
+	}
+
+	for _, tc := range cases {
+		for _, shape := range defaultAndSerial() {
+			t.Run(tc.name+", "+shape.name, func(t *testing.T) {
+				t.Parallel()
+
+				checkSuspendingLoop(t, &tc, shape)
+			})
+		}
+	}
+}
+
+// checkSuspendingLoop runs one row of TestLoopOverASuspendingBody under shape.
+func checkSuspendingLoop(t *testing.T, tc *suspendingLoopCase, shape executorShape) {
+	t.Helper()
+
+	fixture := loopBody(tc.method)
+	fixture.only = func(call *StepCall) bool { return slices.Contains(tc.suspendIn, call.Parent[0].Iteration) }
+	want := fixture.unsuspended(t)
+
+	dirs := &sync.Map{}
+	rule := fixture.rule
+	fixture.rule = func(call *StepCall) any {
+		dirs.Store(call.OutDir, call.Path().String())
+
+		return rule(call)
+	}
+
+	runner, recorder, suspended := suspendedAt(t, &fixture, shapeConfig(shape, &Config{OutDir: t.TempDir()}))
+	run := driveAll(t, runner, &suspended)
+
+	assertDeepEqual(t, "listed", run.listed, tc.wantListed)
+	assertDeepEqual(t, "final", integral(run.last.Outputs[portFinal]), tc.wantFinal)
+	assertDeepEqual(t, "final, unsuspended", want.final, tc.wantFinal)
+	assertDeepEqual(t, "calls", recorder.sorted(), want.calls)
+	assertInt(t, "distinct leaf directories", syncMapLen(dirs), len(want.calls))
+
+	if hasNested(&run.last.State) {
+		t.Errorf("nested state left behind: %s", stateJSON(t, run.last.State))
+	}
+}
+
+// syncMapLen counts the entries of m.
+func syncMapLen(m *sync.Map) int {
+	count := 0
+
+	m.Range(func(_, _ any) bool {
+		count++
+
+		return true
+	})
+
+	return count
+}
+
+// TestLoopInsideAScatteredNestedRun pins F5 answered last-listed-first: each shard's loop goes on by itself,
+// and the shard still waiting keeps its address.
+func TestLoopInsideAScatteredNestedRun(t *testing.T) {
+	t.Parallel()
+
+	for _, shape := range defaultAndSerial() {
+		t.Run(shape.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := scatterLoop()
+			runner, _, result := suspendedAt(t, &fixture, shapeConfig(shape, &Config{}))
+
+			var listed [][]string
+
+			for result.Status == StatusSuspended {
+				listed = append(listed, listedPaths(&result))
+				result = mustResume(
+					t,
+					runner,
+					result.State,
+					[]ResumedStep{answer(t, &result.Suspensions[len(result.Suspensions)-1])},
+				)
+			}
+
+			assertDeepEqual(t, "listed", listed, [][]string{
+				{shardPath(0, 1), shardPath(1, 1)},
+				{shardPath(0, 1)},
+				{shardPath(0, 2)},
+				{shardPath(0, 3)},
+			})
+			assertDeepEqual(t, "final", integral(result.Outputs[portFinal]),
+				list(list(int64(2), int64(3), int64(4)), list(int64(4))))
 		})
 	}
 }

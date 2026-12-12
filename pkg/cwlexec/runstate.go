@@ -8,11 +8,14 @@ import (
 	"slices"
 )
 
-// RunStateVersion is the schema version [RunState] serializes as.
-// [Runner.Resume] rejects mismatches.
-const RunStateVersion = 1
+// RunStateVersion is the schema version [RunState] serializes as. [Runner.Resume] reads this version only,
+// in the state it is given and in every nested run's state recorded in it, and rejects any other with
+// [ErrStateVersion]. Version 2 records a nested run's state on the invocation it runs for; there is no
+// upgrade from version 1.
+const RunStateVersion = 2
 
-// ErrStateVersion reports a [RunState] whose version is not [RunStateVersion].
+// ErrStateVersion reports a [RunState], or a nested run's state recorded in one, whose version is not
+// [RunStateVersion].
 var ErrStateVersion = errors.New("run state version mismatch")
 
 // suspensionJSON is the JSON wire shape of a [Suspension].
@@ -32,6 +35,7 @@ func (s *suspensionJSON) asSuspension() Suspension {
 		Token:        s.Token,
 		Payload:      s.Payload,
 		Iteration:    s.Iteration,
+		Parent:       nil,
 	}
 }
 
@@ -57,6 +61,15 @@ type jobState struct {
 	Status     Status          `json:"status,omitempty"`
 	Error      string          `json:"error,omitempty"` // Text since errors don't survive JSON.
 	Index      []int           `json:"index,omitempty"` // Scatter coordinates; empty if unscattered.
+	// Nested is the state of the nested run of a subworkflow-step invocation, from the moment the run is
+	// started until the invocation has a final outcome, and after it when that outcome is a failure under
+	// OnErrorStop that cancelled suspensions in it. It is live: the nested run records into it.
+	Nested *RunState `json:"nested,omitempty"`
+}
+
+// failed reports whether a status is a failure.
+func failed(status Status) bool {
+	return status == StatusPermanentFail || status == StatusTemporaryFail
 }
 
 // terminal reports whether this invocation has a final outcome (not suspended).
@@ -168,7 +181,8 @@ func (s *RunState) step(id string) *stepState {
 	return recorded
 }
 
-// clone returns a shallow copy that shares output values but not mutable step records.
+// clone returns a copy that shares output values but no record a run mutates, at every depth: the nested
+// states recorded in it are cloned too.
 func (s *RunState) clone() RunState {
 	steps := make(map[string]*stepState, len(s.steps))
 
@@ -178,20 +192,111 @@ func (s *RunState) clone() RunState {
 		copied.Jobs = slices.Clone(recorded.Jobs)
 		copied.Shape = slices.Clone(recorded.Shape)
 		copied.Loop = recorded.Loop.clone()
+
+		for index := range copied.Jobs {
+			copied.Jobs[index].detach()
+		}
+
 		steps[id] = &copied
 	}
 
 	return RunState{steps: steps, inputs: maps.Clone(s.inputs), version: s.version}
 }
 
-// rehydrate returns a mutable copy after version validation.
+// detach gives a copied invocation record a suspension and a nested state of its own.
+func (j *jobState) detach() {
+	if j.Suspension != nil {
+		suspension := *j.Suspension
+		suspension.ScatterIndex = slices.Clone(suspension.ScatterIndex)
+		j.Suspension = &suspension
+	}
+
+	if j.Nested != nil {
+		nested := j.Nested.clone()
+		j.Nested = &nested
+	}
+}
+
+// rehydrate returns a mutable copy, nested states included, after checking every version in it.
 func (s *RunState) rehydrate() (*RunState, error) {
-	if s.version != RunStateVersion {
-		return nil, fmt.Errorf("%w: state is version %d, this engine writes and reads version %d",
-			ErrStateVersion, s.version, RunStateVersion)
+	err := s.checkVersions(nil)
+	if err != nil {
+		return nil, err
 	}
 
 	restored := s.clone()
 
 	return &restored, nil
+}
+
+// checkVersions fails with [ErrStateVersion] unless this state and every nested state recorded in it are
+// [RunStateVersion], and with [ErrStateMismatch] for a step record decoded from null. at is where this state
+// is recorded: nil for the state Resume was given. Steps are walked in sorted ID order, so the error
+// reported is the same every time.
+func (s *RunState) checkVersions(at StepPath) error {
+	if s.version != RunStateVersion {
+		return fmt.Errorf("%w: %s is version %d, this engine writes and reads version %d",
+			ErrStateVersion, stateAt(at), s.version, RunStateVersion)
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(s.steps)) {
+		recorded := s.steps[id]
+		if recorded == nil {
+			return fmt.Errorf("%w: step %q of %s has no record", ErrStateMismatch, id, stateAt(at))
+		}
+
+		err := recorded.checkNestedVersions(id, at)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// checkNestedVersions checks the version of every nested state the invocations of step id record, at is
+// where the state the step belongs to is recorded.
+func (s *stepState) checkNestedVersions(id string, at StepPath) error {
+	for index := range s.Jobs {
+		job := &s.Jobs[index]
+		if job.Nested == nil {
+			continue
+		}
+
+		address := StepAddress{StepID: id, ScatterIndex: job.Index, Iteration: s.Loop.iteration()}
+
+		err := job.Nested.checkVersions(append(at.clone(), address))
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// stateAt names the state recorded at at, for an error.
+func stateAt(at StepPath) string {
+	if len(at) == 0 {
+		return "the state"
+	}
+
+	return "the nested state at " + at.String()
+}
+
+// recordsFailure reports whether the state records a failed step or invocation, at any depth.
+func (s *RunState) recordsFailure() bool {
+	for _, recorded := range s.steps {
+		if failed(recorded.Status) {
+			return true
+		}
+
+		for index := range recorded.Jobs {
+			job := &recorded.Jobs[index]
+			if failed(job.Status) || (job.Nested != nil && job.Nested.recordsFailure()) {
+				return true
+			}
+		}
+	}
+
+	return false
 }

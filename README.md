@@ -24,7 +24,8 @@ vocabulary, so it can be imported by anything that needs to work with CWL.
   on the CLIs or `cwlcore.WithLoopExtension()` in code. The CWL v1.3 `loop`
   field is not supported yet.
 - **Suspension and resume** — durable workflow execution with serializable run
-  state
+  state; a step that suspends inside a subworkflow, scatter or loop is listed
+  by its full path and resumed by it
 - **Standalone Schema Salad engine** — `pkg/salad` is CWL-agnostic and
   reusable for any Schema Salad-defined schema
 

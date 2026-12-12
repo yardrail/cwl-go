@@ -1,4 +1,4 @@
 {"segments": [
     {"batches": [["late","other"]], "suspensions": null,
-     "state": {"inputs":{"x":"seed"},"steps":{"gate":{"outputs":{"a":null},"status":"skipped","jobs":[{"outputs":{"a":null},"status":"skipped"}],"started":true},"late":{"outputs":{"a":"\u003cnil\u003e/late"},"status":"success","jobs":[{"outputs":{"a":"\u003cnil\u003e/late"},"status":"success"}],"started":true},"other":{"outputs":{"a":"seed/other"},"status":"success","jobs":[{"outputs":{"a":"seed/other"},"status":"success"}],"started":true}},"version":1}}
+     "state": {"inputs":{"x":"seed"},"steps":{"gate":{"outputs":{"a":null},"status":"skipped","jobs":[{"outputs":{"a":null},"status":"skipped"}],"started":true},"late":{"outputs":{"a":"\u003cnil\u003e/late"},"status":"success","jobs":[{"outputs":{"a":"\u003cnil\u003e/late"},"status":"success"}],"started":true},"other":{"outputs":{"a":"seed/other"},"status":"success","jobs":[{"outputs":{"a":"seed/other"},"status":"success"}],"started":true}},"version":2}}
 ]}

@@ -303,7 +303,7 @@ func TestLoopResumeRejectsMismatchedState(t *testing.T) {
 // loopStateGolden is the wire shape of a run suspended at iteration 2 of an all loop.
 const loopStateGolden = `{"inputs":{"n":1},"steps":{"iter":{"jobs":[{"suspension":` +
 	`{"stepId":"iter","token":"await-approval","iteration":2},"status":"suspended"}],"started":true,` +
-	`"loop":{"inputs":{"k":null,"n":2},"outputs":{"a":[2]},"iteration":2}}},"version":1}`
+	`"loop":{"inputs":{"k":null,"n":2},"outputs":{"a":[2]},"iteration":2}}},"version":2}`
 
 func TestLoopStateWireShape(t *testing.T) {
 	t.Parallel()
@@ -323,16 +323,17 @@ func TestLoopStateWireShape(t *testing.T) {
 func TestRunStateWithoutLoopsIsUnchanged(t *testing.T) {
 	t.Parallel()
 
-	assertInt(t, "RunStateVersion", RunStateVersion, 1)
+	assertInt(t, "RunStateVersion", RunStateVersion, 2)
 
-	// A state as an engine without loops wrote it: no loop record, no iteration on the suspension.
+	// A state in the shape an engine without loops wrote, at the current version: no loop record, no
+	// iteration on the suspension.
 	const literal = `{"inputs":{"x":"seed"},"steps":{` +
 		`"fork":{"outputs":{"a":"seed/fork"},"status":"success","jobs":[{"outputs":{"a":"seed/fork"},` +
 		`"status":"success"}],"started":true},` +
 		`"left":{"jobs":[{"suspension":{"stepId":"left","token":"await-approval"},"status":"suspended"}],` +
 		`"started":true},` +
 		`"right":{"outputs":{"a":"seed/fork/right"},"status":"success","jobs":[{"outputs":` +
-		`{"a":"seed/fork/right"},"status":"success"}],"started":true}},"version":1}`
+		`{"a":"seed/fork/right"},"status":"success"}],"started":true}},"version":2}`
 
 	var state RunState
 

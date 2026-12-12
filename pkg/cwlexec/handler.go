@@ -121,6 +121,11 @@ type Result struct {
 }
 
 // Suspension is a handle for a paused invocation. Token and Payload are opaque to cwlexec.
+//
+// StepID, ScatterIndex, Iteration and Parent are the invocation's address. In [RunResult.Suspensions] they
+// are always the engine's: what a handler put there is replaced by the address of the call it returned the
+// suspension for. A suspended step inside a nested run is listed itself, with its own Token and Payload and
+// the chain of subworkflow-step invocations above it in Parent. Answer one with [Suspension.Resumed].
 type Suspension struct {
 	StepID       string
 	ScatterIndex []int
@@ -128,6 +133,36 @@ type Suspension struct {
 	Payload      []byte
 	// Iteration is the 1-based loop iteration that suspended; 0 for a step that is not a loop.
 	Iteration int
+	// Parent is the chain of subworkflow-step invocations the suspended invocation runs inside, outermost
+	// first; empty for a step of the top-level run. See [StepCall.Parent].
+	Parent StepPath
+}
+
+// Address is the suspended invocation's address within its run. The result shares no memory with the
+// suspension.
+func (s *Suspension) Address() StepAddress {
+	return StepAddress{StepID: s.StepID, ScatterIndex: slices.Clone(s.ScatterIndex), Iteration: s.Iteration}
+}
+
+// Path is the suspended invocation's full address: Parent followed by [Suspension.Address], the
+// [StepCall.Path] of the call that suspended. Hosts can store it as [StepPath.String] and parse it back
+// with [ParseStepPath]. The result shares no memory with the suspension.
+func (s *Suspension) Path() StepPath {
+	return append(s.Parent.clone(), s.Address())
+}
+
+// Resumed builds the [ResumedStep] that answers this suspension with status and outputs, copying its
+// whole address. The result shares no memory with the suspension.
+func (s *Suspension) Resumed(status Status, outputs map[string]any) ResumedStep {
+	return ResumedStep{
+		Outputs:       outputs,
+		StepID:        s.StepID,
+		Status:        status,
+		ScatterIndex:  slices.Clone(s.ScatterIndex),
+		Iteration:     s.Iteration,
+		Parent:        s.Parent.clone(),
+		ReplaceNested: false,
+	}
 }
 
 // Success returns a successful Result carrying outputs.
@@ -153,6 +188,7 @@ func (c *StepCall) Suspend(token string, payload []byte) (Result, error) {
 		Token:        token,
 		Payload:      payload,
 		Iteration:    c.Iteration,
+		Parent:       c.Parent.clone(),
 	}
 
 	return Result{Status: StatusSuspended, Outputs: nil, Suspension: suspension, Process: nil}, nil

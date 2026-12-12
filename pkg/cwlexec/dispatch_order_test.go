@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,20 +67,6 @@ func (b *batchTrace) executor() func(*DispatchLoop) error {
 	}
 }
 
-// invocationLabel renders an invocation as its step, scatter index and iteration, e.g. "fan[1]" or "iter#2".
-func invocationLabel(step string, index []int, iteration int) string {
-	label := step
-	if len(index) > 0 {
-		label += strings.ReplaceAll(fmt.Sprint(index), " ", ",")
-	}
-
-	if iteration > 0 {
-		label += fmt.Sprintf("#%d", iteration)
-	}
-
-	return label
-}
-
 // orderCase is one document without a subworkflow step, run, then resumed once per further element of
 // resumes. Its expectations are in testdata/dispatch-order/<name>.json, the name lower-cased with dashes.
 type orderCase struct {
@@ -93,6 +78,29 @@ type orderCase struct {
 	resumes  [][]ResumedStep
 	parallel int
 	failing  bool // the run ends in a step failure, which Run reports as an error
+	// answerAll: instead of resumes, each Resume answers every suspension the previous segment listed with
+	// the value its payload carries, until the run ends.
+	answerAll bool
+}
+
+// resumed are the answers the index-th segment, a Resume, gives the state previous left.
+func (tc *orderCase) resumed(t *testing.T, index int, previous *RunResult) []ResumedStep {
+	t.Helper()
+
+	if tc.answerAll {
+		return answerAll(t, previous)
+	}
+
+	return tc.resumes[index-1]
+}
+
+// more reports whether the case runs an index-th segment after last, the outcome of the one before it.
+func (tc *orderCase) more(index int, last *RunResult) bool {
+	if tc.answerAll {
+		return index == 0 || last.Status == StatusSuspended
+	}
+
+	return index <= len(tc.resumes)
 }
 
 // orderGolden is what every segment (the Run, then each Resume) of an ordering fixture produced.
@@ -271,14 +279,19 @@ func checkOrderCase(t *testing.T, tc *orderCase, mode dispatchMode) {
 
 	runner := mustRunner(t, tc.spec, registry, cfg)
 
-	assertInt(t, "segments", len(golden.Segments), len(tc.resumes)+1)
+	var (
+		result RunResult
+		count  int
+	)
 
-	var state RunState
+	for ; tc.more(count, &result); count++ {
+		result = runSegment(t, runner, tc, count, &result)
 
-	for index := range golden.Segments {
-		want := &golden.Segments[index]
-		result := runSegment(t, runner, tc, index, state)
-		state = roundTrip(t, result.State)
+		if count >= len(golden.Segments) {
+			continue
+		}
+
+		want := &golden.Segments[count]
 
 		if serial {
 			assertDeepEqual(t, "batches", trace.take(), want.Batches)
@@ -287,6 +300,8 @@ func checkOrderCase(t *testing.T, tc *orderCase, mode dispatchMode) {
 		assertDeepEqual(t, "suspensions", suspensionLabels(result.Suspensions), want.Suspensions)
 		assertDeepEqual(t, "state", stateJSON(t, result.State), compactJSON(t, want.State))
 	}
+
+	assertInt(t, "segments", count, len(golden.Segments))
 }
 
 // readOrderGolden loads an ordering fixture's expectations.
@@ -308,8 +323,9 @@ func readOrderGolden(t *testing.T, name string) orderGolden {
 	return golden
 }
 
-// runSegment runs the first segment or resumes a later one, failing the test on an error.
-func runSegment(t *testing.T, runner *Runner, tc *orderCase, index int, state RunState) RunResult {
+// runSegment runs the first segment or resumes the state of previous, the segment before, through JSON,
+// failing the test on an error.
+func runSegment(t *testing.T, runner *Runner, tc *orderCase, index int, previous *RunResult) RunResult {
 	t.Helper()
 
 	var (
@@ -320,7 +336,7 @@ func runSegment(t *testing.T, runner *Runner, tc *orderCase, index int, state Ru
 	if index == 0 {
 		result, err = runner.Run(t.Context(), tc.inputs)
 	} else {
-		result, err = runner.Resume(t.Context(), state, tc.resumes[index-1])
+		result, err = runner.Resume(t.Context(), roundTrip(t, previous.State), tc.resumed(t, index, previous))
 	}
 
 	if (err != nil) != tc.failing {
@@ -330,12 +346,13 @@ func runSegment(t *testing.T, runner *Runner, tc *orderCase, index int, state Ru
 	return result
 }
 
-// suspensionLabels renders listed suspensions in order; nil when there are none.
+// suspensionLabels renders listed suspensions in order as their paths, e.g. "fan[1]", "iter#2" or
+// "shards[1]/inner/inner"; nil when there are none.
 func suspensionLabels(suspensions []Suspension) []string {
 	var labels []string
 
-	for _, waiting := range suspensions {
-		labels = append(labels, invocationLabel(waiting.StepID, waiting.ScatterIndex, waiting.Iteration))
+	for index := range suspensions {
+		labels = append(labels, suspensions[index].Path().String())
 	}
 
 	return labels
@@ -418,7 +435,10 @@ func nestedOrderCases() []orderCase {
 			handler: suspendSecondShard,
 			inputs:  object(subIn, list("a", "b")),
 			resumes: [][]ResumedStep{{
-				{StepID: stepShards, ScatterIndex: []int{1}, Status: StatusSuccess, Outputs: object(portA, "B")},
+				{
+					StepID: stepShards, ScatterIndex: []int{1}, Status: StatusSuccess, Outputs: object(portA, "B"),
+					ReplaceNested: true,
+				},
 			}},
 		},
 		{
@@ -499,10 +519,10 @@ func callOrder(t *testing.T, tc *orderCase, shape executorShape) []string {
 
 	runner := mustRunner(t, tc.spec, registry, shapeConfig(shape, &Config{MaxParallel: 1}))
 
-	var state RunState
+	var result RunResult
 
-	for index := range len(tc.resumes) + 1 {
-		state = roundTrip(t, runSegment(t, runner, tc, index, state).State)
+	for index := 0; tc.more(index, &result); index++ {
+		result = runSegment(t, runner, tc, index, &result)
 	}
 
 	return recorder.inOrder()

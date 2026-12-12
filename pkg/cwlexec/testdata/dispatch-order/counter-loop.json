@@ -1,4 +1,4 @@
 {"segments": [
     {"batches": [["iter#1"], ["iter#2"], ["iter#3"]], "suspensions": null,
-     "state": {"inputs":{"n":1},"steps":{"iter":{"outputs":{"a":[2,3,4]},"status":"success","jobs":[{"outputs":{"a":[2,3,4]},"status":"success"}],"started":true,"loop":{"iteration":3,"done":true}}},"version":1}}
+     "state": {"inputs":{"n":1},"steps":{"iter":{"outputs":{"a":[2,3,4]},"status":"success","jobs":[{"outputs":{"a":[2,3,4]},"status":"success"}],"started":true,"loop":{"iteration":3,"done":true}}},"version":2}}
 ]}

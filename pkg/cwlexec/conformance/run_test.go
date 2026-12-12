@@ -135,10 +135,11 @@ func TestOutputsFromResultMapsStatus(t *testing.T) {
 		want := map[string]any{outputName: testValue}
 
 		outputs, err := outputsFromResult(
-			cwlexec.RunResult{
+			&cwlexec.RunResult{
 				Outputs:     want,
 				Status:      cwlexec.StatusSuccess,
 				Suspensions: nil,
+				Cancelled:   nil,
 				State:       cwlexec.RunState{},
 			},
 		)
@@ -155,10 +156,11 @@ func TestOutputsFromResultMapsStatus(t *testing.T) {
 		t.Parallel()
 
 		_, err := outputsFromResult(
-			cwlexec.RunResult{
+			&cwlexec.RunResult{
 				Outputs:     nil,
 				Status:      cwlexec.StatusSuspended,
 				Suspensions: nil,
+				Cancelled:   nil,
 				State:       cwlexec.RunState{},
 			},
 		)

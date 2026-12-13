@@ -18,14 +18,14 @@ var (
 	ErrStateMismatch = errors.New("run state does not match the workflow it is being resumed against")
 	// ErrRunStopped reports a [Runner.Resume] under OnErrorStop of a state that records a failure, at any
 	// depth: such a run has failed and cannot be continued. The state is returned as it was given, and the
-	// suspensions still open in it are listed in RunResult.Cancelled.
+	// suspensions still open in it are listed in RunResult.Canceled.
 	ErrRunStopped = errors.New("the run failed under OnErrorStop and cannot be resumed")
 	// ErrStepFailed wraps a persisted failure message from a prior run segment.
 	ErrStepFailed = errors.New("step failed")
 )
 
 // result returns the run's outcome with a snapshot of its state and the suspensions it lists: those it
-// waits on when it is suspended, or, when it failed under OnErrorStop, those its failure cancelled. A broken
+// waits on when it is suspended, or, when it failed under OnErrorStop, those its failure canceled. A broken
 // internal invariant is recorded on the loop as its fault, never mixed into the run's error.
 func (l *runLoop) result() (RunResult, error) {
 	snapshot := l.state.clone()
@@ -51,11 +51,11 @@ func (l *runLoop) result() (RunResult, error) {
 		}
 	}
 
-	result := RunResult{Status: out.status, Outputs: out.outputs, Suspensions: nil, Cancelled: nil, State: snapshot}
+	result := RunResult{Status: out.status, Outputs: out.outputs, Suspensions: nil, Canceled: nil, State: snapshot}
 	if out.status == StatusSuspended {
 		result.Suspensions = listed
 	} else if out.err != nil {
-		result.Cancelled = listed
+		result.Canceled = listed
 	}
 
 	return result, out.err
@@ -479,7 +479,7 @@ func (l *runLoop) restoreNestedRuns(ctx context.Context, step *plannedStep) erro
 }
 
 // stoppedLoop is the loop of a state that records a failure under OnErrorStop, which Resume refuses with
-// [ErrRunStopped]: restored, without any answer, only so its open suspensions can be listed as cancelled.
+// [ErrRunStopped]: restored, without any answer, only so its open suspensions can be listed as canceled.
 // If it cannot be restored, the error says why.
 func (r *Runner) stoppedLoop(ctx context.Context, restored *RunState) (*runLoop, error) {
 	loop := r.newLoop(restored)

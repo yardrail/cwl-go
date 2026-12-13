@@ -369,7 +369,7 @@ func TestExpressionToolReportsAFailedPlacement(t *testing.T) {
 	}
 }
 
-func TestExpressionToolHonoursCancellation(t *testing.T) {
+func TestExpressionToolHonoursCancelation(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(t.Context())

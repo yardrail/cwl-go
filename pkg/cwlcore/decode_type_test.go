@@ -230,10 +230,10 @@ func TestDecodeTypeInlineEnum(t *testing.T) {
 	t.Parallel()
 
 	const block = typeBlockHead + `      type: enum
-      name: colour
+      name: color
       symbols: [red, green, blue]
       inputBinding:
-        prefix: "--colour"
+        prefix: "--color"
 `
 
 	schema := decodeParamType(t, block).Enum()
@@ -241,9 +241,9 @@ func TestDecodeTypeInlineEnum(t *testing.T) {
 		t.Fatal("Enum() is nil")
 	}
 
-	assertEqual(t, "Enum().Name", schema.Name, "colour")
+	assertEqual(t, "Enum().Name", schema.Name, "color")
 	assertEqual(t, "Enum().Symbols", strings.Join(schema.Symbols, ","), "red,green,blue")
-	assertEqual(t, "Enum().InputBinding.Prefix", schema.InputBinding.Prefix, "--colour")
+	assertEqual(t, "Enum().InputBinding.Prefix", schema.InputBinding.Prefix, "--color")
 }
 
 func TestDecodeTypeNestedUnionOfInlineSchemas(t *testing.T) {

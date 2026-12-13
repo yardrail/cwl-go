@@ -496,12 +496,12 @@ func TestDiscoveryLooksThroughANamedType(t *testing.T) {
 	jobWantSecondary(t, fields["f1"], []string{jobBai})
 }
 
-func TestDiscoveryStopsWhenTheContextIsCancelled(t *testing.T) {
+func TestDiscoveryStopsWhenTheContextIsCanceled(t *testing.T) {
 	t.Parallel()
 
-	// Discovery reads and hashes every companion it finds, so a cancelled run must stop here
+	// Discovery reads and hashes every companion it finds, so a canceled run must stop here
 	// too and not only in the conversion pass. It is exercised directly because the conversion
-	// pass observes the same context first and would never let a cancelled one reach this far.
+	// pass observes the same context first and would never let a canceled one reach this far.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -510,7 +510,7 @@ func TestDiscoveryStopsWhenTheContextIsCancelled(t *testing.T) {
 
 	err := joDiscoverSecondaryFiles(ctx, inputs, tool)
 	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
-		t.Errorf("err = %v, want the cancellation to reach discovery", err)
+		t.Errorf("err = %v, want the cancelation to reach discovery", err)
 	}
 }
 

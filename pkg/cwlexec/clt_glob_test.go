@@ -344,7 +344,7 @@ func TestAlreadyWalkedOnAnUnrelatedDirectory(t *testing.T) {
 	}
 
 	if !outAlreadyWalked(testWalkDir1, []string{testWalkDir1}) {
-		t.Error("a directory must be recognised as itself")
+		t.Error("a directory must be recognized as itself")
 	}
 
 	if outAlreadyWalked("sub/dir3", []string{testWalkDir1, "sub/dir2"}) {

@@ -61,7 +61,7 @@ func TestProduceRejectsAMissingRequiredInput(t *testing.T) {
 }
 
 // TestExecutePropagatesARunError exercises execute's runner.Run() error branch -- distinct
-// from the NewRunner (planning) branch below -- with an already-cancelled context, which
+// from the NewRunner (planning) branch below -- with an already-canceled context, which
 // the loop reports as ctx.Err() before any step starts.
 func TestExecutePropagatesARunError(t *testing.T) {
 	t.Parallel()
@@ -76,7 +76,7 @@ func TestExecutePropagatesARunError(t *testing.T) {
 		t.Fatalf("loading the fixture: %v", err)
 	}
 
-	// Use os.MkdirTemp instead of t.TempDir: the cancelled context makes
+	// Use os.MkdirTemp instead of t.TempDir: the canceled context makes
 	// runner.Run return immediately, but the step goroutine may still be
 	// touching the directory — t.TempDir's automatic cleanup races with it.
 	//nolint:usetesting // t.TempDir cleanup races with the step goroutine
@@ -139,7 +139,7 @@ func TestOutputsFromResultMapsStatus(t *testing.T) {
 				Outputs:     want,
 				Status:      cwlexec.StatusSuccess,
 				Suspensions: nil,
-				Cancelled:   nil,
+				Canceled:    nil,
 				State:       cwlexec.RunState{},
 			},
 		)
@@ -160,7 +160,7 @@ func TestOutputsFromResultMapsStatus(t *testing.T) {
 				Outputs:     nil,
 				Status:      cwlexec.StatusSuspended,
 				Suspensions: nil,
-				Cancelled:   nil,
+				Canceled:    nil,
 				State:       cwlexec.RunState{},
 			},
 		)

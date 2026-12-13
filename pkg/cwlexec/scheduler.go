@@ -28,12 +28,12 @@ const (
 	// in fails at once, even beside invocations still suspended or in flight, and so does every enclosing
 	// step and the run: nothing new is scheduled, work already handed out runs to the end, and the run
 	// reports the failure as soon as it returns, never [StatusSuspended]. Every invocation still suspended
-	// anywhere in the run is listed in [RunResult.Cancelled]. A state that records a failure cannot be
+	// anywhere in the run is listed in [RunResult.Canceled]. A state that records a failure cannot be
 	// resumed: [Runner.Resume] fails with [ErrRunStopped].
 	OnErrorStop OnError = ""
 	// OnErrorContinue runs independent branches despite failures, and waits: a run with a suspended
 	// invocation, at any depth, is [StatusSuspended], listing it, whatever else in it failed, until every
-	// one is answered; then it reports the failure. Nothing is ever cancelled.
+	// one is answered; then it reports the failure. Nothing is ever canceled.
 	OnErrorContinue OnError = "continue"
 )
 
@@ -84,7 +84,7 @@ type Config struct {
 	// It is called once per Run or Resume, nested runs included (also those a
 	// Resume continues from the state), and is only handed invocations that
 	// run a step handler: steps that run a workflow are run by the loop itself. Only the top-level runner's value applies.
-	// Once the Run or Resume context is cancelled, Pending hands out nothing
+	// Once the Run or Resume context is canceled, Pending hands out nothing
 	// more, and the run ends with the context's error when ExecuteFunc returns.
 	// Likewise once the loop finds a broken internal invariant: the run then
 	// ends with an error wrapping [ErrInternal]. Neither ever panics.
@@ -131,23 +131,23 @@ type RunResult struct {
 	// Suspensions are the suspended invocations, non-empty iff Status is StatusSuspended. Under
 	// OnErrorContinue a run with a suspended invocation is suspended even if a step in it failed, and the
 	// failure is reported once nothing is suspended; under OnErrorStop a failure ends the run at once and
-	// its suspensions are listed in Cancelled instead (see [OnError]). Nested runs are listed as their own
+	// its suspensions are listed in Canceled instead (see [OnError]). Nested runs are listed as their own
 	// suspended invocations, never as the subworkflow step they run for. The order is
 	// document order, depth first: the run's steps in plan order; within a step, its invocations in scatter
 	// order; where an invocation runs a nested run, that run's suspensions, by the same rule. It depends on
 	// the documents and the state only, never on the order work completed in, and does not change between
 	// releases.
 	Suspensions []Suspension
-	// Cancelled are the suspended invocations a failure under OnErrorStop cancelled: every invocation still
+	// Canceled are the suspended invocations a failure under OnErrorStop canceled: every invocation still
 	// suspended anywhere in the run when it failed, at any depth, including those that suspended in the
 	// same Run or Resume after the failure, in the same order as Suspensions. A host uses this to close the
-	// pauses it opened. It is also set when a run with a failure recorded is cancelled or interrupted, and
+	// pauses it opened. It is also set when a run with a failure recorded is canceled or interrupted, and
 	// on a Resume refused with [ErrRunStopped], from the state alone. Empty unless the run failed under
 	// OnErrorStop. See the package doc for what is guaranteed.
-	Cancelled []Suspension
+	Canceled []Suspension
 	// State is the run's progress, to persist and hand back to [Runner.Resume]. It carries the progress of
-	// every nested run that has no outcome yet, also when the run failed or was cancelled. Resuming a
-	// cancelled or interrupted run, or a failed one under OnErrorContinue, does not run their finished steps
+	// every nested run that has no outcome yet, also when the run failed or was canceled. Resuming a
+	// canceled or interrupted run, or a failed one under OnErrorContinue, does not run their finished steps
 	// again; under OnErrorStop a state that records a failure cannot be resumed ([ErrRunStopped]).
 	State RunState
 }
@@ -200,12 +200,12 @@ func NewRunner(ctx context.Context, process cwlcore.Process, registry *Registry,
 		settings = *cfg
 	}
 
-	analysed, err := newPlan(ctx, process, &settings)
+	analyzed, err := newPlan(ctx, process, &settings)
 	if err != nil {
 		return nil, err
 	}
 
-	runner := &Runner{plan: analysed, registry: registry, cfg: &settings, ancestors: nil, path: nil}
+	runner := &Runner{plan: analyzed, registry: registry, cfg: &settings, ancestors: nil, path: nil}
 
 	err = runner.bindHandlers()
 	if err != nil {
@@ -216,7 +216,7 @@ func NewRunner(ctx context.Context, process cwlcore.Process, registry *Registry,
 }
 
 // Run executes the process to completion, suspension, or failure.
-// Cancelling ctx aborts; error is non-nil unless the run succeeded or suspended.
+// Canceling ctx aborts; error is non-nil unless the run succeeded or suspended.
 //
 // A broken internal invariant fails the call with an error wrapping [ErrInternal] and the state the run
 // started from; the engine never panics on one.
@@ -233,7 +233,7 @@ func (r *Runner) Run(ctx context.Context, inputs map[string]any) (RunResult, err
 // the suspended invocation's handler had just returned it; they may come in any order, and any subset of
 // the listed suspensions may be answered. The rest stay listed, with the same addresses, unless an answer
 // fails the run: under OnErrorContinue the run stays suspended while anything in it is, and under
-// OnErrorStop it fails at once, listing the rest in RunResult.Cancelled (see [OnError]). Every answer and
+// OnErrorStop it fails at once, listing the rest in RunResult.Canceled (see [OnError]). Every answer and
 // every nested state in state are checked before anything runs: an address that matches no suspended invocation
 // fails with [ErrNoSuspension]; a state, nested or not, that no longer matches its workflow, records a step
 // it does not have, or holds a null step record, fails with [ErrStateMismatch]; under OnErrorStop, a state
@@ -244,7 +244,7 @@ func (r *Runner) Run(ctx context.Context, inputs map[string]any) (RunResult, err
 // Every nested run state records is continued in the same dispatch loop as the rest of the run, without
 // re-evaluating its subworkflow step's when, valueFrom or resource expressions: a nested run that was
 // answered goes on, one that was not suspends again with the same suspensions. With no resumed steps,
-// Resume continues a run that was interrupted (cancelled, or failed under an executor error) where it
+// Resume continues a run that was interrupted (canceled, or failed under an executor error) where it
 // stopped, and on a suspended state returns the same suspensions and the same state.
 //
 // A broken internal invariant fails the call with an error wrapping [ErrInternal], naming the step path,
@@ -252,19 +252,19 @@ func (r *Runner) Run(ctx context.Context, inputs map[string]any) (RunResult, err
 func (r *Runner) Resume(ctx context.Context, state RunState, resumed []ResumedStep) (RunResult, error) {
 	loop, err := r.restoreRun(ctx, state, resumed)
 	if err != nil {
-		var cancelled []Suspension
+		var canceled []Suspension
 
 		if loop != nil {
 			var listErr error
 
-			cancelled, listErr = loop.suspensions()
+			canceled, listErr = loop.suspensions()
 			if listErr != nil {
-				cancelled, err = nil, listErr
+				canceled, err = nil, listErr
 			}
 		}
 
 		return RunResult{
-			Status: StatusPermanentFail, Outputs: nil, Suspensions: nil, Cancelled: cancelled, State: state,
+			Status: StatusPermanentFail, Outputs: nil, Suspensions: nil, Canceled: canceled, State: state,
 		}, err
 	}
 
@@ -276,7 +276,7 @@ func (r *Runner) Resume(ctx context.Context, state RunState, resumed []ResumedSt
 func (r *Runner) drive(ctx context.Context, loop *runLoop, given RunState) (RunResult, error) {
 	result, err := loop.run(ctx)
 	if loop.fault != nil {
-		return RunResult{Status: StatusPermanentFail, Outputs: nil, Suspensions: nil, Cancelled: nil, State: given}, err
+		return RunResult{Status: StatusPermanentFail, Outputs: nil, Suspensions: nil, Canceled: nil, State: given}, err
 	}
 
 	return result, err

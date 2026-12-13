@@ -587,7 +587,7 @@ func TestUpgradeStampsEveryProcessOfAGraph(t *testing.T) {
 	}
 }
 
-// TestUpgradeToleratesShapesTheSchemaWouldHaveRejected pins the rewrites' behaviour
+// TestUpgradeToleratesShapesTheSchemaWouldHaveRejected pins the rewrites' behavior
 // on trees no valid document produces. They run over a validated document in
 // production, but they also run over whatever a caller of Upgrade hands them, and a
 // rewrite that panicked on a surprise would turn a diagnosable document into a

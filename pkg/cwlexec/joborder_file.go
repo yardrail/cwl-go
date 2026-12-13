@@ -61,7 +61,7 @@ func (l *joLoader) directoryValue(ctx context.Context, n salad.Node, v *joValueC
 
 // normalizeFile turns a File mapping into a fully-populated [cwlcore.File].
 func (l *joLoader) normalizeFile(ctx context.Context, m *salad.MapNode, v *joValueCtx) (*cwlcore.File, *salad.Error) {
-	stopped := joCancelled(ctx, m, v)
+	stopped := joCanceled(ctx, m, v)
 	if stopped != nil {
 		return nil, stopped
 	}
@@ -185,7 +185,7 @@ func joCheckFileIdentity(m *salad.MapNode, v *joValueCtx, ref *joFileRef, conten
 func (l *joLoader) normalizeDirectory(
 	ctx context.Context, m *salad.MapNode, v *joValueCtx,
 ) (*cwlcore.Directory, *salad.Error) {
-	stopped := joCancelled(ctx, m, v)
+	stopped := joCanceled(ctx, m, v)
 	if stopped != nil {
 		return nil, stopped
 	}
@@ -376,8 +376,8 @@ func joStatDirectory(local string, m *salad.MapNode, v *joValueCtx) (fs.FileInfo
 	return info, nil
 }
 
-// joCancelled reports ctx's cancellation as an error located at the value being normalised.
-func joCancelled(ctx context.Context, m *salad.MapNode, v *joValueCtx) *salad.Error {
+// joCanceled reports ctx's cancelation as an error located at the value being normalised.
+func joCanceled(ctx context.Context, m *salad.MapNode, v *joValueCtx) *salad.Error {
 	err := ctx.Err()
 	if err != nil {
 		return salad.Errorf(m.Loc(), "%s: %v", v.path, err)

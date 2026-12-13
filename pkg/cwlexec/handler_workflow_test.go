@@ -328,7 +328,7 @@ func TestSubworkflowUnderScatter(t *testing.T) {
 	}
 }
 
-func TestSubworkflowHonoursCancellation(t *testing.T) {
+func TestSubworkflowHonoursCancelation(t *testing.T) {
 	t.Parallel()
 
 	started := make(chan struct{})

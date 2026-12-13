@@ -15,7 +15,7 @@ const minimumCorpusSize = 30
 //
 // Keep the values in testInputs canonical — int64 for integers, non-integral
 // float64 — so that a difference here is a real disagreement rather than an
-// artefact of JSON having one number type where Go has fifteen.
+// artifact of JSON having one number type where Go has fifteen.
 func referenceCorpus() []string {
 	return []string{
 		// The literal and the bare root symbols.

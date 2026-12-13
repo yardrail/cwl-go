@@ -293,7 +293,7 @@ func TestBuildContextDetectsPredicateCollisions(t *testing.T) {
 			files: map[string]string{
 				testSchemaFile: "$graph:\n  - $import: cwl-enum.yml\n  - $import: yr-enum.yml\n",
 				"cwl-enum.yml": "$base: \"https://example.com/cwl#\"\n" +
-					"$graph:\n  - name: Colour\n    type: enum\n    symbols: [red, green]\n",
+					"$graph:\n  - name: Color\n    type: enum\n    symbols: [red, green]\n",
 				"yr-enum.yml": "$base: \"https://example.com/yr#\"\n" +
 					"$graph:\n  - name: Shade\n    type: enum\n    symbols: [red, blue]\n",
 			},

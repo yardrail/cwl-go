@@ -661,7 +661,7 @@ func TestNodeLocToleratesANilNode(t *testing.T) {
 	}
 }
 
-func TestJobOrderHonoursContextCancellation(t *testing.T) {
+func TestJobOrderHonoursContextCancelation(t *testing.T) {
 	t.Parallel()
 
 	fixtures := jobFixtures(t)
@@ -678,7 +678,7 @@ func TestJobOrderHonoursContextCancellation(t *testing.T) {
 
 	_, err := ParseJobOrder(ctx, filepath.Join(fixtures, "job.yml"), []byte(src), tool)
 	if err == nil {
-		t.Fatal("expected the cancelled context to stop the load")
+		t.Fatal("expected the canceled context to stop the load")
 	}
 
 	jobWantMessage(t, jobPretty(t, err), "context canceled")

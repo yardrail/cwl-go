@@ -82,8 +82,8 @@ func TestErrorSummary(t *testing.T) {
 		},
 		{
 			name: "warning is marked",
-			err:  Warnf(loc, "unrecognized field `colour`"),
-			want: "wf.cwl:4:3: warning: unrecognized field `colour`",
+			err:  Warnf(loc, "unrecognized field `color`"),
+			want: "wf.cwl:4:3: warning: unrecognized field `color`",
 		},
 		{
 			name: "grouping node reports its first leaf",
@@ -190,7 +190,7 @@ func TestErrorPretty(t *testing.T) {
 		Group(
 			SourceLine{},
 			"",
-			Warnf(SourceLine{File: src, Start: Position{Line: 9, Column: 3}}, "field `colour` is not recognized"),
+			Warnf(SourceLine{File: src, Start: Position{Line: 9, Column: 3}}, "field `color` is not recognized"),
 		),
 	)
 
@@ -198,7 +198,7 @@ func TestErrorPretty(t *testing.T) {
 		"wf.cwl:1:1: document is not valid",
 		"  wf.cwl:4:3: tried CommandLineTool",
 		"    wf.cwl:5:7: the `inputs` field is required",
-		"  wf.cwl:9:3: warning: field `colour` is not recognized",
+		"  wf.cwl:9:3: warning: field `color` is not recognized",
 	}, "\n")
 
 	if got := root.Pretty(); got != want {

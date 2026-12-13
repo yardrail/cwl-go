@@ -332,7 +332,7 @@ outputs:
 	}
 }
 
-// TestSelectFragmentSkipsNonMappingEntries is selectFragment's own analogue of
+// TestSelectFragmentSkipsNonMappingEntries is selectFragment's own analog of
 // selectMain's already-covered skip-non-map branch: a $graph entry that is not
 // even a mapping must not stop the search for the identifier a fragment names.
 //

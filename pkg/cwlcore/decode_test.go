@@ -747,7 +747,7 @@ func TestDecodeNodeRejectsNonMapping(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsCancelledContext(t *testing.T) {
+func TestLoadRejectsCanceledContext(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -755,12 +755,12 @@ func TestLoadRejectsCancelledContext(t *testing.T) {
 
 	_, err := Load(ctx, []byte("class: Operation\n"), "in.cwl")
 	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Load with a cancelled context returned %v, want context.Canceled", err)
+		t.Errorf("Load with a canceled context returned %v, want context.Canceled", err)
 	}
 
 	_, err = LoadFile(ctx, "in.cwl")
 	if !errors.Is(err, context.Canceled) {
-		t.Errorf("LoadFile with a cancelled context returned %v, want context.Canceled", err)
+		t.Errorf("LoadFile with a canceled context returned %v, want context.Canceled", err)
 	}
 }
 

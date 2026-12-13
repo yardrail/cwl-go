@@ -240,7 +240,7 @@ func TestCommandLineToolTimeLimitKillsTheProcess(t *testing.T) {
 	}
 }
 
-func TestCommandLineToolContextCancellationKillsTheProcess(t *testing.T) {
+func TestCommandLineToolContextCancelationKillsTheProcess(t *testing.T) {
 	t.Parallel()
 	execSkipUnless(t, execSleep)
 
@@ -263,7 +263,7 @@ func TestCommandLineToolContextCancellationKillsTheProcess(t *testing.T) {
 	}
 
 	if elapsed := time.Since(started); elapsed > 20*time.Second {
-		t.Errorf("the tool ran for %s; cancelling should have killed it", elapsed)
+		t.Errorf("the tool ran for %s; canceling should have killed it", elapsed)
 	}
 }
 
@@ -593,7 +593,7 @@ func TestCommandLineToolToleratesDeclarativeRequirements(t *testing.T) {
 
 	// NetworkAccess and WorkReuse are recorded by the document and need nothing of a host
 	// executor: the tool has whatever network this process has, and nothing here caches a
-	// previous run's results, so declining reuse is honoured by construction.
+	// previous run's results, so declining reuse is honored by construction.
 	call := execCall(t, execTool([]string{execTrue}))
 	call.Requirements = execScope(
 		&cwlcore.NetworkAccess{NetworkAccess: cwlcore.NewExprBool(true)},

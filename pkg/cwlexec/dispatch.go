@@ -26,7 +26,7 @@ func (inv StepInvocation) Path() StepPath { return inv.path.clone() }
 
 // Run executes the step handler with the given context and returns its result.
 // The context is passed through to the handler's Execute method, allowing the
-// caller to control cancellation and carry values (e.g. a Temporal coroutine
+// caller to control cancelation and carry values (e.g. a Temporal coroutine
 // context).
 func (inv StepInvocation) Run(ctx context.Context) (Result, error) { return inv.fn(ctx) }
 
@@ -61,8 +61,8 @@ type DispatchLoop struct {
 	l *runLoop
 	// nestedRunner builds the runner of a subworkflow step's nested run, under the Run or Resume context.
 	nestedRunner func(parent *Runner, call *StepCall) (*Runner, error)
-	// cancelled reports the Run or Resume context's error, once it is cancelled.
-	cancelled func() error
+	// canceled reports the Run or Resume context's error, once it is canceled.
+	canceled func() error
 	// err is the context error that stopped the loop advancing; nil while it runs.
 	err error
 	// fault is the broken internal invariant that stopped the loop, wrapping [ErrInternal]; nil while it runs.
@@ -89,7 +89,7 @@ type mountedRun struct {
 }
 
 // newDispatchLoop prepares the dispatch loop of one Run or Resume call on l, whose nested runs are built
-// under ctx and which stops advancing once ctx is cancelled.
+// under ctx and which stops advancing once ctx is canceled.
 func newDispatchLoop(ctx context.Context, l *runLoop) *DispatchLoop {
 	l.dirty = true
 
@@ -98,7 +98,7 @@ func newDispatchLoop(ctx context.Context, l *runLoop) *DispatchLoop {
 		nestedRunner: func(parent *Runner, call *StepCall) (*Runner, error) {
 			return newChildRunner(ctx, parent, call)
 		},
-		cancelled:   ctx.Err,
+		canceled:    ctx.Err,
 		err:         nil,
 		fault:       nil,
 		completions: make(map[int]func(Result, error)),
@@ -121,7 +121,7 @@ func newDispatchLoop(ctx context.Context, l *runLoop) *DispatchLoop {
 // [Runner.Resume] continues from the state was built by Resume, before the loop was handed out; Pending only
 // mounts it, in plan order then scatter order, and hands out its ready invocations like any others.
 //
-// Returns nil when nothing is ready, once the Run or Resume context is cancelled, and once the loop found a
+// Returns nil when nothing is ready, once the Run or Resume context is canceled, and once the loop found a
 // broken internal invariant ([ErrInternal]): then it hands out nothing more, not even the invocations it
 // was preparing, and the Run or Resume call fails. The caller must dispatch each returned invocation
 // exactly once, and call Pending again after Complete.
@@ -226,7 +226,7 @@ func (d *DispatchLoop) wakeHeld() {
 // the ones that finished.
 func (d *DispatchLoop) advance(l *runLoop, batch *[]StepInvocation) {
 	for l.dirty {
-		d.err = d.cancelled()
+		d.err = d.canceled()
 		if d.stopped() != nil {
 			return
 		}
@@ -320,7 +320,7 @@ func (d *DispatchLoop) finish(l *runLoop, nested *mountedRun) {
 	}
 
 	// A nested run failed under OnErrorStop with suspensions in it keeps its state and loop, so the run
-	// lists them as cancelled.
+	// lists them as canceled.
 	keep := false
 
 	if out.err != nil {
@@ -531,7 +531,7 @@ type invocationDone struct {
 }
 
 // goroutineExecute is the dispatch loop a [Runner] uses when [Config.ExecuteFunc] is nil: every invocation
-// runs on a goroutine of its own, under ctx, and cancelling ctx ends the run.
+// runs on a goroutine of its own, under ctx, and canceling ctx ends the run.
 func goroutineExecute(ctx context.Context, loop *DispatchLoop) error {
 	done := make(chan invocationDone)
 	quit := make(chan struct{})

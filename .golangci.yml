@@ -18,6 +18,8 @@ linters:
     - wsl
     - prealloc
   settings:
+    misspell:
+      locale: US
     errcheck:
       check-type-assertions: true
       check-blank: true

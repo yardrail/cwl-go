@@ -14,7 +14,7 @@ import (
 // jsProgramName labels compiled programs in JavaScript stack traces.
 const jsProgramName = "cwl-expression"
 
-// jsonGlobal is the sandbox's JSON global used for context marshalling.
+// jsonGlobal is the sandbox's JSON global used for context marshaling.
 const jsonGlobal = "JSON"
 
 // programCache memoizes compiled JavaScript programs across evaluations.

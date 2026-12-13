@@ -310,7 +310,7 @@ func failAt(
 
 // TestStopRulesAcrossAResume pins OnErrorStop across a Resume. An answered failure stops the run before a
 // restored nested run is continued; the state keeps that run's progress, answers included; nothing it
-// answered is cancelled; and the failed state cannot be resumed.
+// answered is canceled; and the failed state cannot be resumed.
 func TestStopRulesAcrossAResume(t *testing.T) {
 	t.Parallel()
 
@@ -329,10 +329,10 @@ func TestStopRulesAcrossAResume(t *testing.T) {
 
 	holder := failed.State.steps[stepA].Jobs[0]
 	if holder.Status != "" || holder.Nested == nil || holder.Nested.steps[stepReview].Status != StatusSuccess {
-		t.Fatalf("a = %s, want pending with its nested run holding the answer", marshalled(t, &holder))
+		t.Fatalf("a = %s, want pending with its nested run holding the answer", marshaled(t, &holder))
 	}
 
-	assertPaths(t, "cancelled", cancelledPaths(&failed), nil)
+	assertPaths(t, "canceled", canceledPaths(&failed), nil)
 	assertResumeStopped(t, runner, &failed)
 }
 
@@ -376,11 +376,11 @@ func TestAbandonedRestoredRunsKeepTheirState(t *testing.T) {
 	for shard := range 3 {
 		job := failed.State.steps[stepNested].Jobs[shard]
 		if job.Status != "" || job.Nested == nil || job.Nested.steps[stepReview].Status != StatusSuccess {
-			t.Errorf("shard %d = %s, want pending with its answered nested run", shard, marshalled(t, &job))
+			t.Errorf("shard %d = %s, want pending with its answered nested run", shard, marshaled(t, &job))
 		}
 	}
 
-	assertPaths(t, "cancelled", cancelledPaths(&failed), nil)
+	assertPaths(t, "canceled", canceledPaths(&failed), nil)
 	assertInt(t, "work calls", countCalls(recorder, stepWork), 0)
 	assertResumeStopped(t, runner, &failed)
 }
@@ -399,9 +399,9 @@ func countCalls(recorder *callRecorder, step string) int {
 	return count
 }
 
-// TestCancelledResume pins that a Resume cancelled while restored nested runs are in progress returns a
+// TestCanceledResume pins that a Resume canceled while restored nested runs are in progress returns a
 // state that carries their progress: resuming it runs each remaining leaf once.
-func TestCancelledResume(t *testing.T) {
+func TestCanceledResume(t *testing.T) {
 	t.Parallel()
 
 	fixture := scatterReview(3)
@@ -420,22 +420,22 @@ func TestCancelledResume(t *testing.T) {
 
 	runner, recorder, suspended := suspendedAt(t, &fixture, &Config{ExecuteFunc: inline(), MaxParallel: 1})
 
-	cancelled, err := runner.Resume(ctx, suspended.State, answerAll(t, &suspended))
+	canceled, err := runner.Resume(ctx, suspended.State, answerAll(t, &suspended))
 	assertErrorIs(t, "Resume", err, context.Canceled)
 	assertInt(t, "work calls before the cancel", countCalls(recorder, stepWork), 1)
 
-	if !hasNested(&cancelled.State) {
-		t.Fatal("the cancelled state carries no nested run")
+	if !hasNested(&canceled.State) {
+		t.Fatal("the canceled state carries no nested run")
 	}
 
 	fixture.rule = rule
-	done := mustResume(t, runner, cancelled.State, nil)
+	done := mustResume(t, runner, canceled.State, nil)
 
 	assertDeepEqual(t, "final", done.Outputs[portFinal], list("x0", "x1", "x2"))
 	assertInt(t, "work calls", countCalls(recorder, stepWork), 3)
 }
 
-// TestInterruptedNestedRunContinues pins that a run cancelled inside a nested run returns a state carrying
+// TestInterruptedNestedRunContinues pins that a run canceled inside a nested run returns a state carrying
 // the nested run's finished steps, and that resuming it with nothing runs only the rest.
 func TestInterruptedNestedRunContinues(t *testing.T) {
 	t.Parallel()
@@ -483,7 +483,7 @@ func TestInterruptedNestedRunContinues(t *testing.T) {
 	}
 }
 
-// interruptAtFirst runs spec under a serial ExecuteFunc, cancelling the run from the first call of first.
+// interruptAtFirst runs spec under a serial ExecuteFunc, canceling the run from the first call of first.
 func interruptAtFirst(t *testing.T, spec *wfSpec, inputs map[string]any) (RunResult, *Runner, *callRecorder) {
 	t.Helper()
 

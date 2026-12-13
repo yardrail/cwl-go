@@ -13,7 +13,7 @@ import (
 const extensionClass = "http://example.org/ext#Magic"
 
 // processWithUnknownRequirement builds a process declaring a requirement class
-// this implementation cannot honour.
+// this implementation cannot honor.
 //
 // It is built rather than loaded because no document can currently reach this
 // state through cwlcore.LoadFile: the loader's link check rejects a class IRI

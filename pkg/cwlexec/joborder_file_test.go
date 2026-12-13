@@ -730,7 +730,7 @@ func TestDirectoryDerivesBasenameFromAnExplicitValue(t *testing.T) {
 	}
 }
 
-func TestCancellationIsReportedForADirectoryToo(t *testing.T) {
+func TestCancelationIsReportedForADirectoryToo(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -739,7 +739,7 @@ func TestCancellationIsReportedForADirectoryToo(t *testing.T) {
 	_, err := ParseJobOrder(ctx, filepath.Join(jobFixtures(t), "job.yml"),
 		[]byte("d: {class: Directory, location: dir}"), jobDirTool())
 	if err == nil {
-		t.Fatal("expected the cancelled context to stop the load")
+		t.Fatal("expected the canceled context to stop the load")
 	}
 
 	jobWantMessage(t, jobPretty(t, err), "context canceled")

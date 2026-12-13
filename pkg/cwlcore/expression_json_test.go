@@ -170,7 +170,7 @@ func TestEncodeJSON(t *testing.T) {
 // TestEncodeJSONNumbers pins the number spellings, which are the part of the
 // encoding the conformance suite compares most closely: a value that reparses
 // as a different Python type, or to a different Python value, fails a test that
-// is otherwise correct. Each case names the behaviour it protects.
+// is otherwise correct. Each case names the behavior it protects.
 func TestEncodeJSONNumbers(t *testing.T) {
 	t.Parallel()
 

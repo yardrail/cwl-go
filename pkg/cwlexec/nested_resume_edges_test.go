@@ -71,7 +71,7 @@ func answerPlans() []answerPlan {
 // drops the run's other suspensions, whatever the order of the answers or their grouping into calls. Under
 // OnErrorContinue the subworkflow step waits: they stay listed until every one is answered, then the run
 // fails. Under OnErrorStop the run fails in the call that carries the failure, listing every suspension
-// still open as cancelled, and refuses to be resumed after.
+// still open as canceled, and refuses to be resumed after.
 func TestFailedAnswerKeepsSiblingSuspensions(t *testing.T) {
 	t.Parallel()
 
@@ -130,7 +130,7 @@ func checkAnswerPlan(t *testing.T, plan answerPlan, cfg *Config) {
 
 // checkStoppingPlan answers the scattered F6 fixture by plan under OnErrorStop, up to the call carrying the
 // failure: the calls before it list exactly the suspensions not answered yet; that call fails the run with
-// the failing leaf's error, listing nothing and cancelling exactly the rest; and the failed state cannot be
+// the failing leaf's error, listing nothing and canceling exactly the rest; and the failed state cannot be
 // resumed.
 func checkStoppingPlan(t *testing.T, plan answerPlan, cfg *Config) {
 	t.Helper()
@@ -162,7 +162,7 @@ func checkStoppingPlan(t *testing.T, plan answerPlan, cfg *Config) {
 
 		assertDeepEqual(t, "status", next.Status, StatusPermanentFail)
 		assertPaths(t, "listed", listedPaths(&next), nil)
-		assertPaths(t, "cancelled", cancelledPaths(&next), left)
+		assertPaths(t, "canceled", canceledPaths(&next), left)
 		assertResumeStopped(t, runner, &next)
 
 		return
@@ -172,7 +172,7 @@ func checkStoppingPlan(t *testing.T, plan answerPlan, cfg *Config) {
 }
 
 // assertResumeStopped checks that resuming a failed state under OnErrorStop fails with ErrRunStopped, lists
-// the suspensions the failure cancelled again, and hands the state back unchanged.
+// the suspensions the failure canceled again, and hands the state back unchanged.
 func assertResumeStopped(t *testing.T, runner *Runner, failed *RunResult) {
 	t.Helper()
 
@@ -180,7 +180,7 @@ func assertResumeStopped(t *testing.T, runner *Runner, failed *RunResult) {
 
 	result, err := runner.Resume(t.Context(), failed.State, nil)
 	assertErrorIs(t, "Resume of a failed state", err, ErrRunStopped)
-	assertPaths(t, "cancelled by the refused Resume", cancelledPaths(&result), cancelledPaths(failed))
+	assertPaths(t, "canceled by the refused Resume", canceledPaths(&result), canceledPaths(failed))
 	assertDeepEqual(t, "returned state", stateJSON(t, result.State), before)
 	assertDeepEqual(t, "given state", stateJSON(t, failed.State), before)
 }
@@ -228,7 +228,7 @@ func failingBody() *cwlcore.Workflow {
 }
 
 // TestNestedFailureCancelsUnderStop pins that a failure in a nested run under OnErrorStop fails the run in
-// the same call, though the nested run still has a suspended invocation, which is listed as cancelled; c,
+// the same call, though the nested run still has a suspended invocation, which is listed as canceled; c,
 // which became ready after a failed, never runs; and the failed state cannot be resumed.
 func TestNestedFailureCancelsUnderStop(t *testing.T) {
 	t.Parallel()
@@ -245,7 +245,7 @@ func TestNestedFailureCancelsUnderStop(t *testing.T) {
 	failed, err := runner.Run(t.Context(), fixture.inputs)
 	assertErrorIs(t, "Run", err, errLeafRefused)
 	assertPaths(t, "listed", listedPaths(&failed), nil)
-	assertPaths(t, "cancelled", cancelledPaths(&failed), []string{"nested/d"})
+	assertPaths(t, "canceled", canceledPaths(&failed), []string{"nested/d"})
 	assertResumeStopped(t, runner, &failed)
 
 	if called(recorder, "nested/c") {
@@ -399,7 +399,7 @@ func TestListedSuspensionsShareNothing(t *testing.T) {
 
 // TestTopLevelFailureBesideASuspension pins the rule at the top level of a document without subworkflows: a
 // run whose step failed beside a suspended one waits for it under OnErrorContinue, and under OnErrorStop
-// fails at once, cancelling it.
+// fails at once, canceling it.
 func TestTopLevelFailureBesideASuspension(t *testing.T) {
 	t.Parallel()
 
@@ -416,7 +416,7 @@ func TestTopLevelFailureBesideASuspension(t *testing.T) {
 		resumed := []ResumedStep{first.Suspensions[0].Resumed(StatusSuccess, object(portA, "approved"))}
 		result, err := runner.Resume(t.Context(), roundTrip(t, first.State), resumed)
 		assertErrorIs(t, "Resume", err, ErrStepFailed)
-		assertPaths(t, "cancelled", cancelledPaths(&result), nil)
+		assertPaths(t, "canceled", canceledPaths(&result), nil)
 
 		if called(recorder, stepJoin) {
 			t.Errorf("calls %v: join ran although right failed", recorder.inOrder())
@@ -432,7 +432,7 @@ func TestTopLevelFailureBesideASuspension(t *testing.T) {
 		assertErrorIs(t, "Run", err, errBoom)
 		assertDeepEqual(t, "status", failed.Status, StatusPermanentFail)
 		assertPaths(t, "listed", listedPaths(&failed), nil)
-		assertPaths(t, "cancelled", cancelledPaths(&failed), []string{stepLeft})
+		assertPaths(t, "canceled", canceledPaths(&failed), []string{stepLeft})
 		assertResumeStopped(t, runner, &failed)
 	})
 }
@@ -469,15 +469,15 @@ func TestStopCancelsAnsweredRunsSiblings(t *testing.T) {
 	})
 
 	cases := []struct {
-		fixture       nestedFixture
-		name          string
-		failed        string
-		answered      string
-		wantCancelled []string
+		fixture      nestedFixture
+		name         string
+		failed       string
+		answered     string
+		wantCanceled []string
 	}{
 		{
 			name: "failed at the top", fixture: stoppedSiblings(), failed: stepB, answered: "a/left",
-			wantCancelled: []string{"a/right", stepC},
+			wantCanceled: []string{"a/right", stepC},
 		},
 		{
 			name: "one level down",
@@ -486,7 +486,7 @@ func TestStopCancelsAnsweredRunsSiblings(t *testing.T) {
 				rule: chainRule, gates: []string{stepLeft, stepRight, stepB},
 			},
 			failed: "nested[0]/b", answered: "nested[0]/g/left",
-			wantCancelled: []string{"nested[0]/g/right", "nested[1]/g/left", "nested[1]/g/right", "nested[1]/b"},
+			wantCanceled: []string{"nested[0]/g/right", "nested[1]/g/left", "nested[1]/g/right", "nested[1]/b"},
 		},
 	}
 
@@ -500,16 +500,16 @@ func TestStopCancelsAnsweredRunsSiblings(t *testing.T) {
 			failed, err := runner.Resume(t.Context(), roundTrip(t, first.State), answers)
 			assertErrorIs(t, "Resume", err, ErrStepFailed)
 			assertPaths(t, "listed", listedPaths(&failed), nil)
-			assertPaths(t, "cancelled", cancelledPaths(&failed), tc.wantCancelled)
+			assertPaths(t, "canceled", canceledPaths(&failed), tc.wantCanceled)
 			assertResumeStopped(t, runner, &failed)
 		})
 	}
 }
 
-// TestCutShortRunListsItsSuspensionAsCancelled pins that a nested run the dispatch loop cut short under
-// OnErrorStop, after its leaf suspended, lists that leaf as cancelled: b fails beside a/left, a's nested
+// TestCutShortRunListsItsSuspensionAsCanceled pins that a nested run the dispatch loop cut short under
+// OnErrorStop, after its leaf suspended, lists that leaf as canceled: b fails beside a/left, a's nested
 // g, held back by the cap, is abandoned, which cuts a short.
-func TestCutShortRunListsItsSuspensionAsCancelled(t *testing.T) {
+func TestCutShortRunListsItsSuspensionAsCanceled(t *testing.T) {
 	t.Parallel()
 
 	middle := buildWorkflow(&wfSpec{
@@ -531,7 +531,7 @@ func TestCutShortRunListsItsSuspensionAsCancelled(t *testing.T) {
 
 	failed, err := runner.Run(t.Context(), fixture.inputs)
 	assertErrorIs(t, "Run", err, errLeafRefused)
-	assertPaths(t, "cancelled", cancelledPaths(&failed), []string{"a/left"})
+	assertPaths(t, "canceled", canceledPaths(&failed), []string{"a/left"})
 }
 
 // TestOnErrorIsTheRunsOwn pins that a run follows one policy, the top-level runner's: a nested Config
@@ -562,7 +562,7 @@ func TestOnErrorIsTheRunsOwn(t *testing.T) {
 
 			if policies[0] == OnErrorStop {
 				assertErrorIs(t, "Resume", err, ErrStepFailed)
-				assertPaths(t, "cancelled", cancelledPaths(&second), rest)
+				assertPaths(t, "canceled", canceledPaths(&second), rest)
 
 				return
 			}
@@ -627,10 +627,10 @@ func interruptedAfterAFailure(t *testing.T, spec *wfSpec) (*Runner, RunResult) {
 	return runner, interrupted
 }
 
-// TestCancelledAfterAFailureReportsCancelled pins that a run cancelled under OnErrorStop after a failure
-// still lists its open suspensions as cancelled, and so does every Resume of its state, which is refused,
+// TestCanceledAfterAFailureReportsCanceled pins that a run canceled under OnErrorStop after a failure
+// still lists its open suspensions as canceled, and so does every Resume of its state, which is refused,
 // also when the failure is recorded only in a nested state.
-func TestCancelledAfterAFailureReportsCancelled(t *testing.T) {
+func TestCanceledAfterAFailureReportsCanceled(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -653,13 +653,13 @@ func TestCancelledAfterAFailureReportsCancelled(t *testing.T) {
 				t.Fatalf("the failure reached the top level: %s", stateJSON(t, interrupted.State))
 			}
 
-			assertPaths(t, "cancelled by the interrupted run", cancelledPaths(&interrupted), want)
+			assertPaths(t, "canceled by the interrupted run", canceledPaths(&interrupted), want)
 
 			before := stateJSON(t, interrupted.State)
 
 			refused, err := runner.Resume(t.Context(), roundTrip(t, interrupted.State), nil)
 			assertErrorIs(t, "Resume", err, ErrRunStopped)
-			assertPaths(t, "cancelled by the refused Resume", cancelledPaths(&refused), want)
+			assertPaths(t, "canceled by the refused Resume", canceledPaths(&refused), want)
 			assertDeepEqual(t, "returned state", stateJSON(t, refused.State), before)
 		})
 	}

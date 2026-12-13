@@ -226,6 +226,6 @@ func TestDeclaredNamespaceInsideAGraphIsRemembered(t *testing.T) {
 
 	_, err := loadIdentityDoc(t, body)
 	if err != nil {
-		t.Errorf("a namespace declared beside a $graph must still be honoured, got %v", err)
+		t.Errorf("a namespace declared beside a $graph must still be honored, got %v", err)
 	}
 }

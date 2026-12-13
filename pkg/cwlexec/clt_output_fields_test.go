@@ -103,7 +103,7 @@ func TestWidenKeepsValuesTyped(t *testing.T) {
 // pkg/cwlcore each hold a copy of.
 //
 // cwlcore's copy is unexported by design — it cannot import this package, and exporting thirteen
-// constants to reach literal single-sourcing would widen its API for no behavioural gain — so the
+// constants to reach literal single-sourcing would widen its API for no behavioral gain — so the
 // two are compared where it actually matters: the object cwlcore renders must be keyed by exactly
 // the names this package reads it back with. A rename on either side fails here.
 func TestFileFieldNamesMatchCwlcore(t *testing.T) {

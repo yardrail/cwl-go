@@ -29,8 +29,8 @@ const (
 		`"started":true}},"version":2}}],"started":true,"loop":{"inputs":{"x":0},"iteration":1}}},"version":2}`
 )
 
-// marshalled is value's JSON, failing the test on an error.
-func marshalled(t *testing.T, value any) string {
+// marshaled is value's JSON, failing the test on an error.
+func marshaled(t *testing.T, value any) string {
 	t.Helper()
 
 	encoded, err := json.Marshal(value)
@@ -60,7 +60,7 @@ func TestNestedStateWireShape(t *testing.T) {
 		runner := mustRunner(t, spec, testRegistry(suspendSecondShard), nil)
 		result := mustRun(t, runner, object(subIn, list("a", "b")))
 
-		assertDeepEqual(t, "shard 1", marshalled(t, &result.State.steps[stepNested].Jobs[1]), shardStateGolden)
+		assertDeepEqual(t, "shard 1", marshaled(t, &result.State.steps[stepNested].Jobs[1]), shardStateGolden)
 	})
 
 	t.Run("loop iteration", func(t *testing.T) {
@@ -209,7 +209,7 @@ func resumedOutcome(t *testing.T, runner *Runner, suspended *RunResult, answers 
 		t.Fatalf("Resume: %v", err)
 	}
 
-	return marshalled(t, []any{result.Status, listedPaths(&result), result.Outputs}) + stateJSON(t, result.State)
+	return marshaled(t, []any{result.Status, listedPaths(&result), result.Outputs}) + stateJSON(t, result.State)
 }
 
 // TestRehydrateChecksEveryVersion pins that a state is read only at the current version, at every depth.

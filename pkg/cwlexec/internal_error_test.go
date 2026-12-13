@@ -188,7 +188,7 @@ func TestNestedStateWithoutARunIsAnErrorOnListing(t *testing.T) {
 
 	assertInternal(t, err, "nested state without a nested run: a")
 	assertDeepEqual(t, "returned state", stateJSON(t, result.State), before)
-	assertPaths(t, "cancelled", cancelledPaths(&result), nil)
+	assertPaths(t, "canceled", canceledPaths(&result), nil)
 	assertInt(t, "handler calls", len(recorder.inOrder())-calls, 0)
 }
 
@@ -296,7 +296,7 @@ func checkHandlerErrorWrappingErrInternal(t *testing.T, spec *wfSpec, failing st
 
 	if onError == OnErrorStop {
 		assertErrorIs(t, "Run", err, errInnerService)
-		assertPaths(t, "cancelled", cancelledPaths(&result), []string{stepC})
+		assertPaths(t, "canceled", canceledPaths(&result), []string{stepC})
 
 		return
 	}
@@ -518,7 +518,7 @@ func TestNothingIsPreparedAfterAFault(t *testing.T) {
 // TestFaultFoundWhileListingIsAnError forces a fault that only the listing finds, after the outcome was
 // taken: g, a leaf before a in plan order, is suspended, so the outcome's walk stops there; an answered
 // failure of b stops the run before a's nested run is remounted; and the listing of what the failure
-// cancelled reaches a, whose nested run has no loop. Resume fails with ErrInternal and the state it was
+// canceled reaches a, whose nested run has no loop. Resume fails with ErrInternal and the state it was
 // given, byte for byte.
 func TestFaultFoundWhileListingIsAnError(t *testing.T) {
 	t.Parallel()

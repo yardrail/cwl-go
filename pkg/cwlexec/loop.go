@@ -184,7 +184,7 @@ func (l *runLoop) run(ctx context.Context) (RunResult, error) {
 	}
 
 	if err != nil {
-		cancelled, fault := l.cancelledByAFailure()
+		canceled, fault := l.canceledByAFailure()
 		if fault != nil {
 			l.fault = fault
 
@@ -192,16 +192,16 @@ func (l *runLoop) run(ctx context.Context) (RunResult, error) {
 		}
 
 		return RunResult{
-			Outputs: nil, Status: StatusPermanentFail, Suspensions: nil, Cancelled: cancelled, State: l.state.clone(),
+			Outputs: nil, Status: StatusPermanentFail, Suspensions: nil, Canceled: canceled, State: l.state.clone(),
 		}, err
 	}
 
 	return l.result()
 }
 
-// cancelledByAFailure lists the run's open suspensions when it stopped under OnErrorStop with a failure
+// canceledByAFailure lists the run's open suspensions when it stopped under OnErrorStop with a failure
 // recorded, at any depth: an interrupted run whose failure has not reached its result. Nil otherwise.
-func (l *runLoop) cancelledByAFailure() ([]Suspension, error) {
+func (l *runLoop) canceledByAFailure() ([]Suspension, error) {
 	if l.runner.cfg.OnError == OnErrorContinue || !l.state.recordsFailure() {
 		return nil, nil
 	}

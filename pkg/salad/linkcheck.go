@@ -59,7 +59,7 @@ func (r *resolver) walkLinksMap(m *MapNode, sc scope) Node {
 	return NewMapNode(m.Loc(), out)
 }
 
-// checkField checks one field's value, honouring noLinkCheck and identity.
+// checkField checks one field's value, honoring noLinkCheck and identity.
 func (r *resolver) checkField(field string, term *TermDef, val Node, sc scope) Node {
 	if term.NoLinkCheck {
 		return val

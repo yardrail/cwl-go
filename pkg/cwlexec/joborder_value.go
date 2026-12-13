@@ -290,7 +290,7 @@ func (l *joLoader) freeform(ctx context.Context, n salad.Node, v *joValueCtx) (a
 	}
 }
 
-// freeformMap converts a mapping, recognising a File or a Directory by its class.
+// freeformMap converts a mapping, recognizing a File or a Directory by its class.
 func (l *joLoader) freeformMap(ctx context.Context, m *salad.MapNode, v *joValueCtx) (any, *salad.Error) {
 	switch joClassOf(m) {
 	case cwlcore.ClassFile:

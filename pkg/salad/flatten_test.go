@@ -672,7 +672,7 @@ func TestFlattenIsDeterministic(t *testing.T) {
 	const fixture = `
 $base: "` + testSchemaBase + `"
 $graph:
-- name: Colour
+- name: Color
   type: enum
   symbols: [red, green, blue]
 - name: Base
@@ -683,7 +683,7 @@ $graph:
     - name: two
       type: [string, int, "null"]
     - name: three
-      type: Colour
+      type: Color
 - name: Middle
   type: record
   extends: Base

@@ -314,11 +314,11 @@ func listedPaths(result *RunResult) []string {
 	return paths
 }
 
-// cancelledPaths renders a result's cancelled suspensions as their paths, in order.
-func cancelledPaths(result *RunResult) []string {
-	paths := make([]string, 0, len(result.Cancelled))
-	for index := range result.Cancelled {
-		paths = append(paths, result.Cancelled[index].Path().String())
+// canceledPaths renders a result's canceled suspensions as their paths, in order.
+func canceledPaths(result *RunResult) []string {
+	paths := make([]string, 0, len(result.Canceled))
+	for index := range result.Canceled {
+		paths = append(paths, result.Canceled[index].Path().String())
 	}
 
 	return paths

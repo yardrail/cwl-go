@@ -414,7 +414,7 @@ func foldLoopOutputs(step *plannedStep, aggregate, outputs map[string]any) map[s
 }
 
 // appendIteration appends each port's value to that port's history, in place, so an iteration costs
-// amortised O(1) per port. The live histories belong to this run alone: every snapshot and every resume
+// amortized O(1) per port. The live histories belong to this run alone: every snapshot and every resume
 // copies them ([loopState.clone]), and they are clipped when they are published ([publishedAggregate]).
 func appendIteration(ports []string, aggregate, outputs map[string]any) map[string]any {
 	folded := make(map[string]any, len(ports))

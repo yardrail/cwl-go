@@ -263,7 +263,7 @@ func TestFoldLoopOutputsAppendsInPlace(t *testing.T) {
 	folded := foldLoopOutputs(step, object(portA, history), object(portA, "later"))
 	assertDeepEqual(t, "folded", folded, object(portA, list("earlier", "later")))
 
-	// Amortised: a history with room is extended where it is, not copied every iteration.
+	// Amortized: a history with room is extended where it is, not copied every iteration.
 	grown, ok := folded[portA].([]any)
 	if !ok || &grown[0] != &history[0] {
 		t.Error("the history was copied instead of appended to")

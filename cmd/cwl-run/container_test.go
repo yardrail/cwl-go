@@ -69,7 +69,7 @@ func TestContainerFlagsRenderThePolicy(t *testing.T) {
 		want cwlexec.ContainerPolicy
 	}{{
 		// The zero policy is the whole of the no-flags case, and it is what keeps today's
-		// behaviour: a DockerRequirement runs a container, as this process's user, on a
+		// behavior: a DockerRequirement runs a container, as this process's user, on a
 		// read-only root filesystem, and the container is removed afterwards.
 		name: "no flags ask for nothing",
 		args: nil,
@@ -149,7 +149,7 @@ func TestRunWithNoContainerRunsADockerHintOnThisHost(t *testing.T) {
 	t.Parallel()
 
 	// "Hints are advisory: an implementation may ignore a hint." A caller who has said
-	// -no-container is exercising exactly that licence, so the tool runs here and produces the
+	// -no-container is exercising exactly that license, so the tool runs here and produces the
 	// output it would have produced inside the image. No daemon is involved.
 	outdir := t.TempDir()
 
@@ -193,7 +193,7 @@ func TestRunCarriesNoContainerIntoASubworkflow(t *testing.T) {
 	// A -no-container that stopped applying one level down would start a container the caller
 	// told this engine not to start. The tool here is two levels in — workflow, subworkflow,
 	// tool — and it produces its output on this host, which it could only do if the setting
-	// travelled the whole way.
+	// traveled the whole way.
 	outdir := t.TempDir()
 
 	got := exerciseIn(t, outdir, noContainerFlag, fixture(dockerHintWorkflow))

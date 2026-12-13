@@ -32,7 +32,7 @@ func imgExecutor() *DockerCLIExecutor { return NewDockerCLIExecutor() }
 func imgRemove(t *testing.T, image string) {
 	t.Helper()
 
-	// The test's own context is cancelled before its cleanups run, and this one has work to do
+	// The test's own context is canceled before its cleanups run, and this one has work to do
 	// after that: it is the removal that makes a rerun ask the engine what this run asked it.
 	ctx := context.WithoutCancel(t.Context())
 

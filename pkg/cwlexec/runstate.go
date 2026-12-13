@@ -63,7 +63,7 @@ type jobState struct {
 	Index      []int           `json:"index,omitempty"` // Scatter coordinates; empty if unscattered.
 	// Nested is the state of the nested run of a subworkflow-step invocation, from the moment the run is
 	// started until the invocation has a final outcome, and after it when that outcome is a failure under
-	// OnErrorStop that cancelled suspensions in it. It is live: the nested run records into it.
+	// OnErrorStop that canceled suspensions in it. It is live: the nested run records into it.
 	Nested *RunState `json:"nested,omitempty"`
 }
 

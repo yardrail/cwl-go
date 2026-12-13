@@ -265,9 +265,9 @@ func TestResumedStatusesPropagate(t *testing.T) {
 		answered   []string // answered with success in the same call
 		wantStatus Status
 		wantListed []string
-		// wantCancelled are the suspensions the failure cancels under OnErrorStop.
-		wantCancelled []string
-		wantCalled    string
+		// wantCanceled are the suspensions the failure cancels under OnErrorStop.
+		wantCanceled []string
+		wantCalled   string
 		// wantNotCalled is a call the failure must prevent.
 		wantNotCalled string
 	}{
@@ -281,7 +281,7 @@ func TestResumedStatusesPropagate(t *testing.T) {
 		},
 		{
 			name: "one shard failed, the other waiting, stop", fixture: scatterReview(2), failed: reviewPath(0),
-			status: StatusPermanentFail, wantStatus: StatusPermanentFail, wantCancelled: []string{reviewPath(1)},
+			status: StatusPermanentFail, wantStatus: StatusPermanentFail, wantCanceled: []string{reviewPath(1)},
 		},
 		{
 			name: "one shard failed, the other waiting, continue", fixture: scatterReview(2), onError: OnErrorContinue,
@@ -295,7 +295,7 @@ func TestResumedStatusesPropagate(t *testing.T) {
 		},
 		{
 			name: "a leaf failed beside a waiting one, stop", fixture: twoLeaves(), failed: pathNestedLeft,
-			status: StatusPermanentFail, wantStatus: StatusPermanentFail, wantCancelled: []string{pathNestedRight},
+			status: StatusPermanentFail, wantStatus: StatusPermanentFail, wantCanceled: []string{pathNestedRight},
 		},
 		{
 			name: "one shard failed, the other answered, continue", fixture: scatterReview(2), onError: OnErrorContinue,
@@ -325,7 +325,7 @@ func TestResumedStatusesPropagate(t *testing.T) {
 
 			assertDeepEqual(t, "status", result.Status, tc.wantStatus)
 			assertPaths(t, "listed", listedPaths(&result), tc.wantListed)
-			assertPaths(t, "cancelled", cancelledPaths(&result), tc.wantCancelled)
+			assertPaths(t, "canceled", canceledPaths(&result), tc.wantCanceled)
 
 			if tc.wantStatus == StatusSuspended {
 				result, err = runner.Resume(t.Context(), result.State, pick(t, &result, tc.wantListed...))

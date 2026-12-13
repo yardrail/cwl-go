@@ -18,7 +18,7 @@ func TestNoContainerDeclinesAHintAndRunsOnThisHost(t *testing.T) {
 
 	// The reason the opt-out exists, and the one container-policy test that has to pass on a
 	// machine where containers do not work at all: nothing here starts, pulls or inspects an
-	// image. "Hints are advisory: an implementation may ignore a hint" is exactly the licence a
+	// image. "Hints are advisory: an implementation may ignore a hint" is exactly the license a
 	// caller is exercising, so the tool runs here and produces the output it would have produced
 	// inside the image.
 	call := execCall(t, execScript(execWriteScript, execFileOut(execOutName)))
@@ -43,7 +43,7 @@ func TestADockerRequirementHintStillRunsAContainerByDefault(t *testing.T) {
 	t.Parallel()
 
 	// The other half of the same statement: without the opt-out nothing changes, and a hint is
-	// honoured. Resolving the container is enough to say so — newInvocation names an image
+	// honored. Resolving the container is enough to say so — newInvocation names an image
 	// rather than fetching one — so this needs no engine either.
 	call := execCall(t, execTool([]string{execTrue}))
 	call.ContainerExecutor = NewDockerCLIExecutor()
@@ -51,7 +51,7 @@ func TestADockerRequirementHintStillRunsAContainerByDefault(t *testing.T) {
 
 	run := runInvocation(t, call)
 	if run.box == nil {
-		t.Fatal("container = nil, want a hint honoured under the zero policy")
+		t.Fatal("container = nil, want a hint honored under the zero policy")
 	}
 
 	if run.box.image != ctrImage {

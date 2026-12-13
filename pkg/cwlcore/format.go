@@ -116,7 +116,7 @@ func (o *FormatOntology) Compatible(fileFormat, required string) bool {
 			return true
 		}
 
-		queue = append(queue, o.unseenNeighbours(current, seen)...)
+		queue = append(queue, o.unseenNeighbors(current, seen)...)
 	}
 
 	return false
@@ -141,8 +141,8 @@ func (o *FormatOntology) addEquivalent(class, peer string) {
 	o.equivalents[peer] = appendUniqueIRI(o.equivalents[peer], class)
 }
 
-// neighbours returns superclasses and equivalence peers of iri.
-func (o *FormatOntology) neighbours(iri string) []string {
+// neighbors returns superclasses and equivalence peers of iri.
+func (o *FormatOntology) neighbors(iri string) []string {
 	supers := o.superClasses[iri]
 	peers := o.equivalents[iri]
 
@@ -153,9 +153,9 @@ func (o *FormatOntology) neighbours(iri string) []string {
 	return out
 }
 
-// unseenNeighbours returns unvisited neighbours, marking them visited.
-func (o *FormatOntology) unseenNeighbours(iri string, seen map[string]struct{}) []string {
-	candidates := o.neighbours(iri)
+// unseenNeighbors returns unvisited neighbors, marking them visited.
+func (o *FormatOntology) unseenNeighbors(iri string, seen map[string]struct{}) []string {
+	candidates := o.neighbors(iri)
 	out := make([]string, 0, len(candidates))
 
 	for _, candidate := range candidates {

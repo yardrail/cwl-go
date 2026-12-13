@@ -155,9 +155,9 @@ func spinningLoopSpec() *wfSpec {
 	return spec
 }
 
-// TestPendingHonoursCancellation pins that a run whose work never reaches the host (a loop over a
-// subworkflow that hands out no invocation, uncapped) still ends when its context is cancelled.
-func TestPendingHonoursCancellation(t *testing.T) {
+// TestPendingHonoursCancelation pins that a run whose work never reaches the host (a loop over a
+// subworkflow that hands out no invocation, uncapped) still ends when its context is canceled.
+func TestPendingHonoursCancelation(t *testing.T) {
 	t.Parallel()
 
 	for _, mode := range []dispatchMode{serialExecuteFunc, goroutineLoop} {
@@ -185,7 +185,7 @@ func TestPendingHonoursCancellation(t *testing.T) {
 			case err := <-done:
 				assertErrorIs(t, "Run", err, context.DeadlineExceeded)
 			case <-time.After(executorDeadline):
-				t.Fatal("Run kept going after its context was cancelled")
+				t.Fatal("Run kept going after its context was canceled")
 			}
 		})
 	}

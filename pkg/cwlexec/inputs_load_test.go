@@ -17,7 +17,7 @@ import (
 // so these tests are what pin that it is enriched all the same.
 
 // loadingWorkflow is one producer step feeding a sink step that runs run, so that the value the
-// sink's handler observes is a value that travelled along a workflow edge.
+// sink's handler observes is a value that traveled along a workflow edge.
 func loadingWorkflow(run cwlcore.Process) *wfSpec {
 	return &wfSpec{
 		inputs: []string{"x"},
@@ -129,7 +129,7 @@ func contentsOf(t *testing.T, value any) string {
 	}
 
 	if !file.Contents.IsSet() {
-		t.Fatal("step input File has no contents; loadContents was not honoured")
+		t.Fatal("step input File has no contents; loadContents was not honored")
 	}
 
 	return file.Contents.Value()
@@ -380,7 +380,7 @@ func TestResolveInputsReadsADirectoryListing(t *testing.T) {
 	assertDeepEqual(t, "listing", listingOf(t, got), []string{dirEntry})
 }
 
-// TestResolveInputsListsWithoutChecksumsWhenConfigured pins that a step input's listing honours
+// TestResolveInputsListsWithoutChecksumsWhenConfigured pins that a step input's listing honors
 // [Config.NoComputeChecksum]: its Files are sized but not hashed.
 func TestResolveInputsListsWithoutChecksumsWhenConfigured(t *testing.T) {
 	t.Parallel()

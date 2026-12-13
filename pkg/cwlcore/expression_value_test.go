@@ -505,7 +505,7 @@ func TestEvalAbsentFilesystemFieldIsAnError(t *testing.T) {
 }
 
 // TestEvalFilesystemFieldNotFoundMessage pins the diagnosis, which is the same
-// one a map gets: naming the field is what makes a misspelt property findable.
+// one a map gets: naming the field is what makes a misspelled property findable.
 func TestEvalFilesystemFieldNotFoundMessage(t *testing.T) {
 	t.Parallel()
 
@@ -513,7 +513,7 @@ func TestEvalFilesystemFieldNotFoundMessage(t *testing.T) {
 		Inputs: map[string]any{"f": &File{Basename: readsName}},
 	})
 	if err == nil {
-		t.Fatal("Eval of a misspelt File field succeeded")
+		t.Fatal("Eval of a misspelled File field succeeded")
 	}
 
 	if want := `inputs.f has no field "basenam"`; !strings.Contains(err.Error(), want) {

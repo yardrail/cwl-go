@@ -284,7 +284,7 @@ func TestNewRunnerRejectsASubworkflowWithoutItsRequirement(t *testing.T) {
 	assertErrorIs(t, "NewRunner", planError(t, &spec), ErrRequirementNotInScope)
 }
 
-// unknownRequirement is an extension requirement class this engine cannot honour.
+// unknownRequirement is an extension requirement class this engine cannot honor.
 // telepathyClass is the extension requirement class unknownRequirement declares.
 const telepathyClass = "ex:Telepathy"
 

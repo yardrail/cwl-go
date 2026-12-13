@@ -348,7 +348,7 @@ func reportInputs() func(context.Context, *StepCall) (Result, error) {
 }
 
 // TestProjectDeclaredInputs pins the four conformance tests that pull in opposite directions, which
-// together are the whole specification of this behaviour:
+// together are the whole specification of this behavior:
 //
 //   - wf_step_connect_undeclared_param (required) — wiring an input the process does not declare is
 //     not an error, and the declared inputs still arrive.

@@ -431,7 +431,7 @@ func TestRunRunsAWorkflowWithAnExternalRunReference(t *testing.T) {
 //
 // The nested run used to warn about a DockerRequirement hint, and the quiet test
 // below keyed on that. Container execution removed the warning — a hint is now
-// honoured rather than declined — and nothing the nested scheduler emits at
+// honored rather than declined — and nothing the nested scheduler emits at
 // Info level replaced it. So the surviving assertion is the weaker one: -quiet
 // leaves stderr empty while the nested run's output still arrives. Said plainly
 // rather than dressed up, because a test that claims more than it checks is

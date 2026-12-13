@@ -99,7 +99,7 @@ func isInVocabFalse(m *MapNode) bool {
 	return isBool && iv.IsBool() && !iv.AsBool()
 }
 
-// registerTypeName adds a type's name to the vocabulary, honouring inVocab: false.
+// registerTypeName adds a type's name to the vocabulary, honoring inVocab: false.
 func (c *Context) registerTypeName(m *MapNode) *Error {
 	name, ok := AsString(nodeOrNil(m, keyName))
 	if !ok || name == "" {

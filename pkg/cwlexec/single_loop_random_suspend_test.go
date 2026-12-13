@@ -334,7 +334,7 @@ type failureCoverage struct {
 	failed           atomic.Int64 // runs that failed
 	failedInResume   atomic.Int64 // of those, runs whose failure surfaced in a Resume
 	failedWithNested atomic.Int64 // of those, runs whose failed state holds a nested state
-	cancelled        atomic.Int64 // failed runs that cancelled suspensions
+	canceled         atomic.Int64 // failed runs that canceled suspensions
 }
 
 // add counts one finished run.
@@ -345,8 +345,8 @@ func (c *failureCoverage) add(run *drivenFailure) {
 
 	c.failed.Add(1)
 
-	if len(run.result.Cancelled) > 0 {
-		c.cancelled.Add(1)
+	if len(run.result.Canceled) > 0 {
+		c.canceled.Add(1)
 	}
 
 	if run.resumes > 0 {
@@ -362,10 +362,10 @@ func (c *failureCoverage) add(run *drivenFailure) {
 func (c *failureCoverage) check(t *testing.T) {
 	t.Helper()
 
-	t.Logf("failed runs %d (cancelling suspensions %d), failed in a Resume %d, of those with nested state %d",
-		c.failed.Load(), c.cancelled.Load(), c.failedInResume.Load(), c.failedWithNested.Load())
+	t.Logf("failed runs %d (canceling suspensions %d), failed in a Resume %d, of those with nested state %d",
+		c.failed.Load(), c.canceled.Load(), c.failedInResume.Load(), c.failedWithNested.Load())
 
-	if c.failedWithNested.Load() == 0 || c.cancelled.Load() == 0 {
+	if c.failedWithNested.Load() == 0 || c.canceled.Load() == 0 {
 		t.Error("no failure in a Resume carried a nested state: the generator no longer reaches that path")
 	}
 }
@@ -461,7 +461,7 @@ func (o openSet) answered(answers []ResumedStep) {
 
 // check adds the paths that suspended in the last call and checks the result against the set: a suspended
 // result lists exactly the open suspensions; a failure under OnErrorStop lists none and cancels exactly
-// them, after which none is open; any other result leaves none open. Listed and cancelled suspensions come
+// them, after which none is open; any other result leaves none open. Listed and canceled suspensions come
 // in the order a walk of the state's JSON gives. It may run on a goroutine of its own, so it reports with
 // Errorf.
 func (o openSet) check(t *testing.T, run *treeRun, result *RunResult, err error) {
@@ -482,15 +482,15 @@ func (o openSet) check(t *testing.T, run *treeRun, result *RunResult, err error)
 
 		assertPaths(t, "listed", listedPaths(result), walked)
 		assertPaths(t, "listed, sorted", slices.Sorted(slices.Values(listedPaths(result))), want)
-		assertPaths(t, "cancelled while suspended", cancelledPaths(result), nil)
+		assertPaths(t, "canceled while suspended", canceledPaths(result), nil)
 	case err != nil && run.onError == OnErrorStop:
 		assertPaths(t, "listed by a failed run", listedPaths(result), nil)
-		assertPaths(t, "cancelled", cancelledPaths(result), walked)
-		assertPaths(t, "cancelled, sorted", slices.Sorted(slices.Values(cancelledPaths(result))), want)
+		assertPaths(t, "canceled", canceledPaths(result), walked)
+		assertPaths(t, "canceled, sorted", slices.Sorted(slices.Values(canceledPaths(result))), want)
 		clear(o)
 	default:
 		assertPaths(t, "open at the end", want, nil)
-		assertPaths(t, "cancelled", cancelledPaths(result), nil)
+		assertPaths(t, "canceled", canceledPaths(result), nil)
 	}
 }
 
@@ -689,7 +689,7 @@ func resumeFailed(t *testing.T, label string, runner *Runner, failed *RunResult)
 		t.Fatalf("%s: Resume of a failed state = %q, %v", label, result.Status, err)
 	}
 
-	assertPaths(t, label+": cancelled", cancelledPaths(&result), nil)
+	assertPaths(t, label+": canceled", canceledPaths(&result), nil)
 
 	return result
 }

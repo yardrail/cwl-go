@@ -198,7 +198,7 @@ func TestGatherNoDeclaredOutputs(t *testing.T) {
 }
 
 // completionOrder is a fixed permutation standing in for parallel sub-jobs finishing out of order.
-// The orders are hard-coded rather than randomised so a failure always reproduces.
+// The orders are hard-coded rather than randomized so a failure always reproduces.
 type completionOrder struct {
 	name  string
 	order []int

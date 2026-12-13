@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// The environment variables the sweep honours. See the package doc comment.
+// The environment variables the sweep honors. See the package doc comment.
 const (
 	envEnable = "CWL_CONFORMANCE"
 	envCorpus = "CWL_CONFORMANCE_CORPUS"

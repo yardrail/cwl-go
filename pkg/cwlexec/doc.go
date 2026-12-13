@@ -19,7 +19,7 @@
 // [StepInvocation] runs a handler and none waits on another; once the nested run is finished (nothing of it
 // in flight, nothing nested in it still running, nothing ready held back by MaxParallel), its outcome is
 // recorded on the subworkflow step. Pending advances only the runs that changed since its last call. Once
-// the Run or Resume context is cancelled it hands out nothing more and the run ends with the context's
+// the Run or Resume context is canceled it hands out nothing more and the run ends with the context's
 // error, under ExecuteFunc too. [Config.ExecuteFunc] is therefore called once
 // per Run or Resume, and the top-level runner's MaxParallel caps the invocations in flight across every
 // level; ExecuteFunc and MaxParallel in a nested run's config have no effect. Within one call of
@@ -56,7 +56,7 @@
 // an address, typically one that lost a segment, is rejected rather than taken as a replacement.
 //
 // Every suspension a handler creates is answered, listed in the next result's Suspensions, or listed in
-// some result's [RunResult.Cancelled]. The one exception is by request: an answer with ReplaceNested
+// some result's [RunResult.Canceled]. The one exception is by request: an answer with ReplaceNested
 // discards the nested run it replaces, and the suspensions in it, without listing them. What a failure does
 // to the other suspensions depends on [Config.OnError], which is the top-level runner's for the whole run
 // (a nested Config from [WithSubworkflows] cannot change it), the same for documents with and without
@@ -64,11 +64,11 @@
 //
 //   - [OnErrorStop], the default, fails fast. The first failure, at any depth, fails its step at once,
 //     whatever else that step's invocations are doing, then every enclosing subworkflow step and the run.
-//     The run reports the failure, never [StatusSuspended], and lists in [RunResult.Cancelled] every
+//     The run reports the failure, never [StatusSuspended], and lists in [RunResult.Canceled] every
 //     invocation still suspended anywhere in it, those that suspended later in the same call included, in
-//     the order Suspensions uses. A host closes those pauses. A run cancelled after a failure lists them
+//     the order Suspensions uses. A host closes those pauses. A run canceled after a failure lists them
 //     too. Such a state cannot be resumed: [Runner.Resume] fails with [ErrRunStopped], returns it
-//     unchanged, and lists its open suspensions in Cancelled again.
+//     unchanged, and lists its open suspensions in Canceled again.
 //   - [OnErrorContinue] waits. A run, top-level or nested, is suspended while any invocation in it is
 //     suspended, whatever else in it failed, and lists them; once every one is answered, its failure is
 //     its outcome: the run's error, or the subworkflow step's.
@@ -80,7 +80,7 @@
 //
 // A nested run's state is recorded in [RunState] on the invocation it runs for, from the moment the run
 // starts until the invocation has an outcome (and after it, under OnErrorStop, when a failure cut it off
-// with suspensions in it). So the state of a cancelled or interrupted run carries the progress of its
+// with suspensions in it). So the state of a canceled or interrupted run carries the progress of its
 // nested runs too, and resuming it does not run their finished steps again; nor does resuming a failed
 // state under OnErrorContinue. Resume rebuilds every
 // nested run the state records and continues them in the same dispatch loop as the rest of the run; a

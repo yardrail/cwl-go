@@ -178,18 +178,18 @@ func TestRequirementClassConstantsMatchSchema(t *testing.T) {
 
 	declared := namesExtending(t, "ProcessRequirement")
 
-	modelled := make([]string, 0, len(allRequirements()))
+	modeled := make([]string, 0, len(allRequirements()))
 
 	for _, req := range allRequirements() {
 		if _, isRaw := req.(*RawRequirement); isRaw {
 			continue // the fallback has no schema record
 		}
 
-		modelled = append(modelled, req.Class())
+		modeled = append(modeled, req.Class())
 	}
 
-	slices.Sort(modelled)
-	assertSameNames(t, "requirement", declared, modelled)
+	slices.Sort(modeled)
+	assertSameNames(t, "requirement", declared, modeled)
 }
 
 func TestProcessClassConstantsMatchSchema(t *testing.T) {
@@ -197,27 +197,27 @@ func TestProcessClassConstantsMatchSchema(t *testing.T) {
 
 	declared := namesExtending(t, "Process")
 
-	modelled := make([]string, 0, len(allProcesses()))
+	modeled := make([]string, 0, len(allProcesses()))
 
 	for _, proc := range allProcesses() {
 		if _, isRaw := proc.(*RawProcess); isRaw {
 			continue // the fallback has no schema record
 		}
 
-		modelled = append(modelled, proc.Class())
+		modeled = append(modeled, proc.Class())
 	}
 
-	slices.Sort(modelled)
-	assertSameNames(t, "process class", declared, modelled)
+	slices.Sort(modeled)
+	assertSameNames(t, "process class", declared, modeled)
 }
 
 // assertSameNames reports every name the schema declares that the model does
 // not carry, and vice versa.
-func assertSameNames(t *testing.T, what string, declared, modelled []string) {
+func assertSameNames(t *testing.T, what string, declared, modeled []string) {
 	t.Helper()
 
-	inModel := make(map[string]bool, len(modelled))
-	for _, name := range modelled {
+	inModel := make(map[string]bool, len(modeled))
+	for _, name := range modeled {
 		inModel[name] = true
 	}
 
@@ -232,7 +232,7 @@ func assertSameNames(t *testing.T, what string, declared, modelled []string) {
 		inSchema[name] = true
 	}
 
-	for _, name := range modelled {
+	for _, name := range modeled {
 		if !inSchema[name] {
 			t.Errorf("the model carries %s %q but the vendored schema declares no such record", what, name)
 		}

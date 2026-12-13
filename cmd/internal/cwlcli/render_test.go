@@ -70,7 +70,7 @@ func TestJSONSortsGoMapKeys(t *testing.T) {
 func TestObjectMarshalJSONNested(t *testing.T) {
 	t.Parallel()
 
-	// Marshalling through the standard encoder must still preserve order,
+	// Marshaling through the standard encoder must still preserve order,
 	// because an Object can appear inside a value someone else encodes.
 	encoded, err := json.Marshal([]any{NewObject().Set("z", 1).Set("a", 2)})
 	if err != nil {

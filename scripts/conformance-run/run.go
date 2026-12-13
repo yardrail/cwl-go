@@ -16,7 +16,7 @@ const (
 	badgesName = "badges"
 )
 
-// outputs is where cwltest writes its two machine-readable artefacts.
+// outputs is where cwltest writes its two machine-readable artifacts.
 type outputs struct {
 	// junit is the JUnit XML path, kept for CI to publish.
 	junit string

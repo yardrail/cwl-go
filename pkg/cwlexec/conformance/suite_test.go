@@ -264,8 +264,8 @@ func buildRunner(t *testing.T) string {
 	return binary
 }
 
-// readBadges reads cwltest's "all" listing, which is the only artefact it writes that
-// names each test rather than summarising them.
+// readBadges reads cwltest's "all" listing, which is the only artifact it writes that
+// names each test rather than summarizing them.
 func readBadges(t *testing.T, listing string) map[string]outcome {
 	t.Helper()
 

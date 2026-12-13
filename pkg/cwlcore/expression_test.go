@@ -195,7 +195,7 @@ func TestEvalInterpolatesEmbeddedReferences(t *testing.T) {
 }
 
 // TestEvalObjectInterpolationIsDeterministic guards the one place Go's
-// randomised map iteration could leak into output.
+// randomized map iteration could leak into output.
 func TestEvalObjectInterpolationIsDeterministic(t *testing.T) {
 	t.Parallel()
 

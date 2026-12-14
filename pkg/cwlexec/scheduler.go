@@ -52,10 +52,12 @@ type Config struct {
 	TmpDirPrefix      string
 	OnError           OnError
 	ContainerExecutor ContainerExecutor // Nil means containers unsupported.
-	OutputResolver    OutputResolver    // Nil means local filesystem.
-	Containers        ContainerPolicy
-	Resources         ResourceBudget // Machine capacity ceiling for resource selection.
-	EvalTimeout       time.Duration  // Per-expression timeout; zero means default.
+	// OutputResolver reads every File and Directory value the run touches. Nil reads nothing: each read
+	// fails with ErrFileAccessDenied. LocalResolver reads the local file system.
+	OutputResolver OutputResolver
+	Containers     ContainerPolicy
+	Resources      ResourceBudget // Machine capacity ceiling for resource selection.
+	EvalTimeout    time.Duration  // Per-expression timeout; zero means default.
 	// JSGlobals are host values and Go functions defined in every JavaScript expression.
 	JSGlobals map[string]any
 	// JSTimeSource is the clock behind JavaScript Date. Nil means the system clock.

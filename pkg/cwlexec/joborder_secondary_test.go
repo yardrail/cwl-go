@@ -508,7 +508,7 @@ func TestDiscoveryStopsWhenTheContextIsCanceled(t *testing.T) {
 	tool := jobSecondaryTool(jobPatternOf(jobPattern))
 	inputs := map[string]any{"f": cwlcore.NewFileAtPath(filepath.Join(jobFixtures(t), "files", "data.bam"))}
 
-	err := joDiscoverSecondaryFiles(ctx, inputs, tool)
+	err := joDiscoverSecondaryFiles(ctx, inputs, tool, LocalResolver())
 	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
 		t.Errorf("err = %v, want the cancelation to reach discovery", err)
 	}
@@ -613,7 +613,7 @@ func TestDiscoverySkipsATypedNilFile(t *testing.T) {
 	// untyped nil — but the input object is public, and a typed nil in it must not panic.
 	inputs := map[string]any{"f": (*cwlcore.File)(nil)}
 
-	err := joDiscoverSecondaryFiles(t.Context(), inputs, jobSecondaryTool(jobPatternOf(jobPattern)))
+	err := joDiscoverSecondaryFiles(t.Context(), inputs, jobSecondaryTool(jobPatternOf(jobPattern)), LocalResolver())
 	if err != nil {
 		t.Errorf("joDiscoverSecondaryFiles = %v, want a typed nil to be skipped", err)
 	}

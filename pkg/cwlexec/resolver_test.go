@@ -20,7 +20,7 @@ func TestLocalOutputResolverResolvesAbsolutePath(t *testing.T) {
 	dir := t.TempDir()
 	path := outWriteFile(t, dir, resolverTestFile, "hello")
 
-	var r localOutputResolver
+	var r localResolver
 
 	fsys, rel, err := r.ResolveOutputFS(path)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestCopyOptimizerFastPath(t *testing.T) {
 	resolver := &mockCopyResolver{fsys: srcFS, canCopy: true}
 
 	dst := NewLocalDirFS(t.TempDir())
-	mapper := NewPathMap(t.TempDir(), t.TempDir())
+	mapper := localPathMap(t.TempDir(), t.TempDir())
 	mapper.resolver = resolver
 
 	err := mapper.copyFileFS("/fake/"+resolverTestFile, dst, "copied.txt")
@@ -189,7 +189,7 @@ func TestCopyOptimizerFallback(t *testing.T) {
 	resolver := &mockCopyResolver{fsys: srcFS, canCopy: false}
 
 	dst := NewLocalDirFS(t.TempDir())
-	mapper := NewPathMap(t.TempDir(), t.TempDir())
+	mapper := localPathMap(t.TempDir(), t.TempDir())
 	mapper.resolver = resolver
 
 	err := mapper.copyFileFS("/fake/"+resolverTestFile, dst, "copied.txt")
@@ -207,14 +207,34 @@ func TestCopyOptimizerFallback(t *testing.T) {
 	}
 }
 
-func TestNilResolverFallsBackToOS(t *testing.T) {
+func TestNilResolverDenies(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	source := outWriteFile(t, dir, "source.txt", "local content")
+	dst := NewLocalDirFS(t.TempDir())
+
+	for _, mapper := range []*PathMap{NewPathMap(dir, dir), func() *PathMap {
+		m := NewPathMap(dir, dir)
+		m.SetResolver(nil)
+
+		return m
+	}()} {
+		err := mapper.copyFileFS(source, dst, "copied.txt")
+		if !errors.Is(err, ErrFileAccessDenied) {
+			t.Errorf("copyFileFS without a resolver = %v, want ErrFileAccessDenied", err)
+		}
+	}
+}
+
+func TestTheLocalResolverReadsTheDisk(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	source := outWriteFile(t, dir, "source.txt", "local content")
 
 	dst := NewLocalDirFS(t.TempDir())
-	mapper := NewPathMap(dir, dir)
+	mapper := localPathMap(dir, dir)
 
 	err := mapper.copyFileFS(source, dst, "copied.txt")
 	if err != nil {
@@ -236,7 +256,7 @@ func TestCopyToFSWithResolver(t *testing.T) {
 
 	resolver := &mockCopyResolver{fsys: srcFS, canCopy: false}
 	dst := NewLocalDirFS(t.TempDir())
-	mapper := NewPathMap(t.TempDir(), t.TempDir())
+	mapper := localPathMap(t.TempDir(), t.TempDir())
 	mapper.resolver = resolver
 
 	err := mapper.copyToFS("/nonexistent/virtual.txt", dst, "staged.txt")
@@ -261,7 +281,7 @@ func TestCopyTreeFSWithResolver(t *testing.T) {
 
 	resolver := &prefixResolver{prefix: "/virtual/root", fsys: srcFS}
 	dst := NewLocalDirFS(t.TempDir())
-	mapper := NewPathMap(t.TempDir(), t.TempDir())
+	mapper := localPathMap(t.TempDir(), t.TempDir())
 	mapper.resolver = resolver
 
 	err := mapper.copyTreeFS("/virtual/root", dst, "copied")
@@ -313,7 +333,7 @@ func TestMountPointFSWithResolver(t *testing.T) {
 	}
 
 	resolver := &mockCopyResolver{fsys: srcFS, canCopy: false}
-	mapper := NewPathMap(t.TempDir(), t.TempDir())
+	mapper := localPathMap(t.TempDir(), t.TempDir())
 	mapper.resolver = resolver
 
 	dir := t.TempDir()

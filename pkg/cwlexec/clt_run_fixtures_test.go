@@ -99,6 +99,8 @@ func execCall(t *testing.T, tool *cwlcore.CommandLineTool) *StepCall {
 		TmpDir:  filepath.Join(base, "tmp"),
 		Eval:    cwlcore.NewEvaluator(cwlcore.WithJS(nil)),
 		Logger:  slog.New(slog.DiscardHandler),
+
+		OutputResolver: LocalResolver(),
 	}
 }
 

@@ -2,7 +2,6 @@ package cwlexec
 
 import (
 	"crypto/rand"
-	"os"
 	"path/filepath"
 	"sync"
 
@@ -101,7 +100,7 @@ func (c *container) mapper() *PathMap {
 
 // dirs creates host directories that will be mounted into the container.
 func (c *container) dirs() error {
-	return os.MkdirAll(c.hostStage, stageDirPerm)
+	return makeLocalDir(c.hostStage)
 }
 
 // containerSpec builds the [ContainerSpec] from resolved config and planned placements.

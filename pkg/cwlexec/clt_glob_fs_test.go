@@ -175,7 +175,7 @@ func TestOutFillListingsLocalUsesHostFS(t *testing.T) {
 
 	dir := outNewDirectory(tmpDir)
 
-	outFillListingsLocal(dir, outComputeChecksums)
+	outFillListingsVia(dir, LocalResolver(), outComputeChecksums)
 
 	if dir.Listing == nil {
 		t.Fatal("listing should have been filled via host FS")
@@ -219,4 +219,14 @@ func TestCollectOutputsMapFS(t *testing.T) {
 	if file.Path() != "/virtual/out/"+testResultName {
 		t.Errorf("path = %q, want /virtual/out/%s", file.Path(), testResultName)
 	}
+}
+
+// outDigest digests the local file at path through [LocalResolver].
+func outDigest(path string) (outFileStats, error) {
+	fsys, name, err := LocalResolver().ResolveOutputFS(path)
+	if err != nil {
+		return outFileStats{}, err
+	}
+
+	return outDigestFS(fsys, name)
 }

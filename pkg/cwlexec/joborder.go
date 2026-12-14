@@ -3,11 +3,10 @@ package cwlexec
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -26,16 +25,28 @@ const joMaxContentsBytes = 64 * 1024
 // joSchemeFile is the IRI scheme for File/Directory locations.
 const joSchemeFile = "file"
 
-// LoadJobOrder reads and normalises the job order at jobPath into the typed input map for p.
-// Relative references resolve against the job file's directory. File literals are not staged to disk.
+// LoadJobOrder reads and normalises the job order at jobPath into the typed input map for p. jobPath
+// must be absolute. The job file, like every File and Directory it names, is read through the resolver
+// [WithJobFiles] gives; without one the read fails with [ErrFileAccessDenied]. Relative references
+// resolve against the job file's directory. File literals are not staged to disk.
 func LoadJobOrder(
 	ctx context.Context, jobPath string, p cwlcore.Process, opts ...JobOrderOption,
 ) (map[string]any, error) {
-	abs, absErr := filepath.Abs(jobPath)
-	src, readErr := os.ReadFile(filepath.Clean(jobPath))
+	settings := &joLoader{
+		vocab:   joVocabulary{namespaces: nil, hasOntology: false},
+		log:     nil,
+		jobDir:  "",
+		docDir:  "",
+		listing: "",
+		files:   DenyResolver(),
+	}
 
-	problem := errors.Join(absErr, readErr)
-	if problem != nil {
+	for _, opt := range opts {
+		opt(settings)
+	}
+
+	src, err := readJobFile(settings.files, jobPath)
+	if err != nil {
 		return nil, salad.Errorf(
 			salad.SourceLine{
 				File:  jobPath,
@@ -43,15 +54,36 @@ func LoadJobOrder(
 				End:   salad.Position{Line: 0, Column: 0, Offset: 0},
 			},
 			"reading job order: %v",
-			problem,
+			err,
 		)
 	}
 
-	return ParseJobOrder(ctx, abs, src, p, opts...)
+	return ParseJobOrder(ctx, jobPath, src, p, opts...)
+}
+
+// readJobFile reads the job file at the absolute jobPath through files.
+func readJobFile(files OutputResolver, jobPath string) ([]byte, error) {
+	if !filepath.IsAbs(jobPath) {
+		return nil, fmt.Errorf("%w: the job order path %q is not absolute", fs.ErrInvalid, jobPath)
+	}
+
+	fsys, name, err := files.ResolveOutputFS(jobPath)
+	if err != nil {
+		return nil, err
+	}
+
+	return fs.ReadFile(fsys, name)
 }
 
 // JobOrderOption configures how a job order is loaded.
 type JobOrderOption func(*joLoader)
+
+// WithJobFiles sets the resolver the job order's File and Directory values are read through, to measure
+// them, load their contents and listings, and find their secondaryFiles. Without it every such read fails
+// with [ErrFileAccessDenied]; [LocalResolver] reads the local file system.
+func WithJobFiles(files OutputResolver) JobOrderOption {
+	return func(l *joLoader) { l.files = filesOf(files) }
+}
 
 // WithJobOrderLogger routes load-time advisories to log instead of [slog.Default].
 func WithJobOrderLogger(log *slog.Logger) JobOrderOption {
@@ -107,6 +139,7 @@ func ParseJobOrder(
 		jobDir:  jobDir,
 		docDir:  joProcessDir(p, jobDir),
 		listing: listing,
+		files:   DenyResolver(),
 	}
 
 	for _, opt := range opts {
@@ -119,7 +152,7 @@ func ParseJobOrder(
 	}
 
 	// Second pass: secondaryFiles patterns may reference `inputs` from the first pass.
-	found := joDiscoverSecondaryFiles(ctx, inputs, p)
+	found := joDiscoverSecondaryFiles(ctx, inputs, p, loader.files)
 	if found != nil {
 		return nil, found
 	}
@@ -143,6 +176,10 @@ type joLoader struct {
 
 	// listing is the process-level LoadListingRequirement default.
 	listing cwlcore.LoadListingEnum
+
+	// files reads every File and Directory the job names: sizes, checksums, contents, listings and
+	// secondaryFiles. Never nil; [DenyResolver] unless [WithJobFiles] says otherwise.
+	files OutputResolver
 }
 
 // logger returns the loader's logger, defaulting to [slog.Default].

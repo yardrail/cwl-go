@@ -1,9 +1,13 @@
 package cwlexec
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
@@ -31,21 +35,31 @@ func jobFormatParam(name string, formats ...string) cwlcore.CommandInputParamete
 	return param
 }
 
-// jobProcessAt writes a process document into a fresh directory and returns a tool whose
-// identifier names it, which is what job-order loading recovers the document from.
-func jobProcessAt(t *testing.T, doc string, params ...cwlcore.CommandInputParameter) *cwlcore.CommandLineTool {
+// jobProcessAt loads a tool document carrying the given directives (and any "class: CommandLineTool"
+// line, which it supplies itself) through a loader that cannot fetch, and returns it with params as its
+// inputs. The process records the document's vocabulary when it is decoded; nothing is written to disk.
+func jobProcessAt(t *testing.T, directives string, params ...cwlcore.CommandInputParameter) *cwlcore.CommandLineTool {
 	t.Helper()
 
-	dir := t.TempDir()
-	local := filepath.Join(dir, "tool.cwl")
+	src := strings.ReplaceAll(directives, "class: CommandLineTool\n", "") +
+		"cwlVersion: v1.2\nclass: CommandLineTool\ninputs: []\noutputs: []\n"
 
-	err := os.WriteFile(local, []byte(doc), 0o600)
+	loader, err := cwlcore.NewLoader()
 	if err != nil {
-		t.Fatalf("writing the process document: %v", err)
+		t.Fatalf("NewLoader: %v", err)
 	}
 
-	tool := jobTool(params...)
-	tool.ID = "file://" + local
+	process, err := loader.Load(t.Context(), []byte(src), "file:///job-format/tool.cwl")
+	if err != nil {
+		t.Fatalf("loading the process document: %v", err)
+	}
+
+	tool, ok := process.(*cwlcore.CommandLineTool)
+	if !ok {
+		t.Fatalf("the process document decoded to %T, want a CommandLineTool", process)
+	}
+
+	tool.Inputs = params
 
 	return tool
 }
@@ -157,7 +171,7 @@ func TestReadVocabularyFromDocuments(t *testing.T) {
 	}
 }
 
-func TestReadVocabularyToleratesDocumentsItCannotRead(t *testing.T) {
+func TestReadVocabularyOfAProcessWithoutADocument(t *testing.T) {
 	t.Parallel()
 
 	empty, err := salad.Parse("job.yml", []byte("{}"))
@@ -165,19 +179,10 @@ func TestReadVocabularyToleratesDocumentsItCannotRead(t *testing.T) {
 		t.Fatalf("parsing the job order: %v", err)
 	}
 
-	missing := jobProcessAt(t, jobSpacesDoc)
-
-	err = os.Remove(joProcessFile(missing))
-	if err != nil {
-		t.Fatalf("removing the process document: %v", err)
-	}
-
 	cases := map[string]cwlcore.Process{
-		"a process with no identifier":     jobTool(),
-		"a process at a remote URL":        jobRemoteTool(),
-		"a document that does not exist":   missing,
-		"a document that does not parse":   jobProcessAt(t, "a: [1\n"),
-		"a document that is not a mapping": jobProcessAt(t, "- one\n- two\n"),
+		"a process built in code":       jobTool(),
+		"a process at a remote URL":     jobRemoteTool(),
+		"a document with no vocabulary": jobProcessAt(t, ""),
 	}
 
 	for name, process := range cases {
@@ -192,8 +197,7 @@ func TestReadVocabularyToleratesDocumentsItCannotRead(t *testing.T) {
 	}
 }
 
-// jobRemoteTool is a tool whose identifier names a document on another host, which no local read
-// can reach.
+// jobRemoteTool is a tool whose identifier names a document on another host.
 func jobRemoteTool() *cwlcore.CommandLineTool {
 	tool := jobTool()
 	tool.ID = "https://example.com/tool.cwl#main"
@@ -201,42 +205,68 @@ func jobRemoteTool() *cwlcore.CommandLineTool {
 	return tool
 }
 
-func TestTheProcessDocumentIsFoundThroughAnInputWhenTheProcessIsAnonymous(t *testing.T) {
+// TestTheVocabularyIsNeverReadFromTheProcessDocument points a process's identifier and its inputs'
+// source locations at a canary document on disk declaring other prefixes. Job-order loading must take
+// the vocabulary the process recorded when it was loaded, and read nothing from the canary.
+// jobRemoteCase names the case of a process identified by a URL on a live server.
+const jobRemoteCase = "remote id"
+
+func TestTheVocabularyIsNeverReadFromTheProcessDocument(t *testing.T) {
 	t.Parallel()
 
-	// The case that matters most: the schema makes `id` optional, so almost every tool in the
-	// conformance suite decodes to a blank-node identifier that names no document at all. The
-	// document has to be reached through a parameter's source location instead, or a job order
-	// written against such a tool would never see its $namespaces.
-	tool := jobProcessAt(t, jobSpacesDoc)
-	local := joProcessFile(tool)
+	canary := filepath.Join(t.TempDir(), "tool.cwl")
 
-	src, err := os.ReadFile(filepath.Clean(local))
+	err := os.WriteFile(
+		canary,
+		[]byte("$namespaces: {edam: 'http://canary.invalid/'}\n$schemas: [canary.owl]\n"),
+		0o600,
+	)
 	if err != nil {
-		t.Fatalf("reading the process document back: %v", err)
+		t.Fatalf("writing the canary: %v", err)
 	}
 
-	node, err := salad.Parse("file://"+local, src)
+	node, err := salad.Parse("file://"+canary, []byte("{}"))
 	if err != nil {
-		t.Fatalf("parsing the process document: %v", err)
+		t.Fatalf("parsing: %v", err)
 	}
 
-	// A parameter with no node at all comes first, so that the search has to walk past it.
-	anonymous := jobTool(jobParam("nodeless", jobTypeFile), jobParam("f", jobTypeFile))
-	anonymous.ID = "_:6f1c2d7e"
-	anonymous.Inputs[1].Node = node
+	var hits atomic.Int64
 
-	if got := joProcessFile(anonymous); got != local {
-		t.Fatalf("joProcessFile = %q, want %q", got, local)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	t.Cleanup(server.Close)
+
+	cases := map[string]*cwlcore.CommandLineTool{
+		"recorded":    jobProcessAt(t, jobSpacesDoc, jobParam("f", jobTypeFile)),
+		"unrecorded":  jobTool(jobParam("f", jobTypeFile)),
+		jobRemoteCase: jobTool(jobParam("f", jobTypeFile)),
 	}
+	want := map[string]string{"recorded": jobExpanded, "unrecorded": jobPrefixed, jobRemoteCase: jobPrefixed}
 
-	empty, err := salad.Parse("job.yml", []byte("{}"))
-	if err != nil {
-		t.Fatalf("parsing the job order: %v", err)
-	}
+	for name, tool := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	if got := joReadVocabulary(anonymous, empty).namespaces["edam"]; got != jobEDAM {
-		t.Errorf("namespaces[edam] = %q, want %q", got, jobEDAM)
+			tool.ID = "file://" + canary
+			tool.Inputs[0].Node = node
+
+			if name == jobRemoteCase {
+				tool.ID = server.URL + "/tool.cwl"
+			}
+
+			values := jobMustParse(t, jobFixtures(t),
+				"f: {class: File, location: files/hello.txt, format: "+jobPrefixed+"}", tool)
+
+			if got := jobFileValue(t, values, "f").Format; got != want[name] {
+				t.Errorf(
+					"format = %q, want %q: the vocabulary came from somewhere other than the process",
+					got,
+					want[name],
+				)
+			}
+		})
 	}
 }
 

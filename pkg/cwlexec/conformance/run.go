@@ -70,11 +70,20 @@ func produce(ctx context.Context, run *invocation) (map[string]any, error) {
 
 // jobOrder builds the input object for the run.
 func jobOrder(ctx context.Context, run *invocation, process cwlcore.Process) (map[string]any, error) {
+	files := cwlexec.WithJobFiles(cwlexec.LocalResolver())
+
 	if run.job != "" {
-		return cwlexec.LoadJobOrder(ctx, run.job, process)
+		job, err := filepath.Abs(run.job)
+		if err != nil {
+			return nil, err
+		}
+
+		return cwlexec.LoadJobOrder(ctx, job, process, files)
 	}
 
-	return cwlexec.ParseJobOrder(ctx, filepath.Join(run.baseDir, emptyJobName), []byte(emptyJobOrder), process)
+	return cwlexec.ParseJobOrder(
+		ctx, filepath.Join(run.baseDir, emptyJobName), []byte(emptyJobOrder), process, files,
+	)
 }
 
 // execute runs the process and returns the output object or an error.
@@ -92,7 +101,7 @@ func execute(
 		TmpDirPrefix:      "",
 		OnError:           "",
 		ContainerExecutor: cwlexec.NewDockerCLIExecutor(),
-		OutputResolver:    nil,
+		OutputResolver:    cwlexec.LocalResolver(),
 		Containers: cwlexec.ContainerPolicy{
 			Disabled:    false,
 			NoMatchUser: false,

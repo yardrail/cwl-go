@@ -83,9 +83,15 @@ func jobOrder(
 	ctx context.Context, cfg *config, process cwlcore.Process, stderr io.Writer,
 ) (map[string]any, error) {
 	log := cwlexec.WithJobOrderLogger(cfg.logger(stderr))
+	files := cwlexec.WithJobFiles(cwlexec.LocalResolver())
 
 	if cfg.job != "" {
-		return cwlexec.LoadJobOrder(ctx, cfg.job, process, log)
+		job, err := filepath.Abs(cfg.job)
+		if err != nil {
+			return nil, fmt.Errorf("resolving the job order path: %w", err)
+		}
+
+		return cwlexec.LoadJobOrder(ctx, job, process, log, files)
 	}
 
 	cwd, err := os.Getwd()
@@ -93,7 +99,7 @@ func jobOrder(
 		return nil, fmt.Errorf("resolving the working directory an empty job order resolves against: %w", err)
 	}
 
-	return cwlexec.ParseJobOrder(ctx, filepath.Join(cwd, emptyJobName), []byte("{}"), process, log)
+	return cwlexec.ParseJobOrder(ctx, filepath.Join(cwd, emptyJobName), []byte("{}"), process, log, files)
 }
 
 // runProcess executes the process and returns the output object or an error.
@@ -155,7 +161,7 @@ func (c *config) execConfig(stderr io.Writer) (*cwlexec.Config, error) {
 		TmpDirPrefix:        "",
 		OnError:             "",
 		ContainerExecutor:   cwlexec.NewDockerCLIExecutor(),
-		OutputResolver:      nil,
+		OutputResolver:      cwlexec.LocalResolver(),
 		Containers:          c.containerPolicy(),
 		Resources:           cwlexec.ResourceBudget{Cores: 0, RAMMiB: 0, TmpDirMiB: 0, OutDirMiB: 0},
 		EvalTimeout:         0,

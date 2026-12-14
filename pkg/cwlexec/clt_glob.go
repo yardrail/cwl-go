@@ -127,13 +127,13 @@ func (c *outputCollector) publishable(local string) bool {
 const outRootForms = 2
 
 // outAllowedRoots collects all input and staged paths (both declared and symlink-resolved) for containment checks.
-func outAllowedRoots(inputs map[string]any, scope *cwlcore.RequirementScope) []string {
+func outAllowedRoots(inputs map[string]any, scope *cwlcore.RequirementScope, files OutputResolver) []string {
 	declared := outInputRoots(inputs, make([]string, 0, len(inputs)))
 	declared = outStagedRoots(scope, declared)
 
 	roots := make([]string, 0, len(declared)*outRootForms)
 	for _, root := range declared {
-		roots = append(roots, root, outResolvePath(root))
+		roots = append(roots, root, resolveSymlinks(files, root))
 	}
 
 	slices.Sort(roots)
@@ -183,16 +183,6 @@ func outStagedRoot(value cwlcore.FileOrDirectory, roots []string) []string {
 	}
 
 	return append(roots, local)
-}
-
-// outResolvePath resolves symlinks, returning the original path on error.
-func outResolvePath(local string) string {
-	resolved, err := filepath.EvalSymlinks(local)
-	if err != nil {
-		return local
-	}
-
-	return resolved
 }
 
 // outInputRoots recursively collects filesystem paths from an input value.
@@ -408,12 +398,17 @@ func outCollectFile(
 	return outWithContents(file, &stats)
 }
 
-// outMeasureFile builds a File value with size and checksum but no contents, reading from the host FS.
-func outMeasureFile(local string) (*cwlcore.File, error) {
+// outMeasureFile builds a File value with size and checksum but no contents, reading it through files.
+func outMeasureFile(local string, files OutputResolver) (*cwlcore.File, error) {
+	fsys, dir, err := parentFS(files, local)
+	if err != nil {
+		return nil, err
+	}
+
 	return outCollectFile(
 		local,
 		&cwlcore.CommandOutputBinding{OutputEval: "", LoadListing: "", Glob: nil, LoadContents: false},
-		NewLocalDirFS(filepath.Dir(local)), filepath.Dir(local), outComputeChecksums, nil,
+		fsys, dir, outComputeChecksums, nil,
 	)
 }
 
@@ -630,43 +625,42 @@ func outFillListings(value any, fsys fs.FS, outdir string, sums outChecksums) {
 	}
 }
 
-// outFillListingsLocal is the host-filesystem variant of [outFillListings]. Each Directory
-// is read through a [LocalDirFS] rooted at its own path — the explicit choice for code
-// that knows its values live on the host, such as workflow-level output assembly. Listed Files are
-// hashed unless sums skips checksums.
-func outFillListingsLocal(value any, sums outChecksums) {
+// outFillListingsVia is [outFillListings] for values that may live anywhere: each Directory is read
+// through files, rooted at its own path, as workflow-level output assembly does. Listed Files are hashed
+// unless sums skips checksums. A Directory files cannot resolve keeps no listing.
+func outFillListingsVia(value any, files OutputResolver, sums outChecksums) {
 	switch typed := value.(type) {
 	case *cwlcore.Directory:
 		if typed != nil {
-			outFillDirectoryLocal(typed, sums)
+			outFillDirectoryVia(typed, files, sums)
 		}
 	case *cwlcore.File:
 		if typed != nil {
-			outFillEntriesLocal(typed.SecondaryFiles, sums)
+			outFillEntriesVia(typed.SecondaryFiles, files, sums)
 		}
 	case []any:
 		for _, item := range typed {
-			outFillListingsLocal(item, sums)
+			outFillListingsVia(item, files, sums)
 		}
 	case map[string]any:
 		for _, field := range typed {
-			outFillListingsLocal(field, sums)
+			outFillListingsVia(field, files, sums)
 		}
 	default:
 	}
 }
 
-// outFillEntriesLocal is the host-filesystem variant of [outFillEntries].
-func outFillEntriesLocal(entries []cwlcore.FileOrDirectory, sums outChecksums) {
+// outFillEntriesVia is [outFillEntries] through files.
+func outFillEntriesVia(entries []cwlcore.FileOrDirectory, files OutputResolver, sums outChecksums) {
 	for _, entry := range entries {
-		outFillListingsLocal(entry, sums)
+		outFillListingsVia(entry, files, sums)
 	}
 }
 
-// outFillDirectoryLocal completes one Directory using the host filesystem.
-func outFillDirectoryLocal(dir *cwlcore.Directory, sums outChecksums) {
+// outFillDirectoryVia completes one Directory, reading it through files.
+func outFillDirectoryVia(dir *cwlcore.Directory, files OutputResolver, sums outChecksums) {
 	if dir.Listing != nil {
-		outFillEntriesLocal(dir.Listing, sums)
+		outFillEntriesVia(dir.Listing, files, sums)
 
 		return
 	}
@@ -675,7 +669,12 @@ func outFillDirectoryLocal(dir *cwlcore.Directory, sums outChecksums) {
 		return
 	}
 
-	dir.Listing = outReadListing(dir.Path(), NewLocalDirFS(dir.Path()), dir.Path(), sums)
+	fsys, err := filesOf(files).ResolveOutputDirFS(dir.Path())
+	if err != nil {
+		return
+	}
+
+	dir.Listing = outReadListing(dir.Path(), fsys, dir.Path(), sums)
 }
 
 // outFillEntries completes listings for each entry.

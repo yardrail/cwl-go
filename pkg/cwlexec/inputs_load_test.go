@@ -109,7 +109,7 @@ func runObservedConfigured(t *testing.T, workflow *cwlcore.Workflow, values map[
 		return Success(object(portA, values[call.StepID]))
 	})
 
-	runner, err := NewRunner(t.Context(), workflow, registry, cfg)
+	runner, err := NewRunner(t.Context(), workflow, registry, localFiles(cfg))
 	if err != nil {
 		t.Fatalf("NewRunner: unexpected error: %v", err)
 	}
@@ -653,7 +653,7 @@ func fileDefault(name string) map[string]any {
 func materializeDefault(t *testing.T, workflow *cwlcore.Workflow) (any, error) {
 	t.Helper()
 
-	runner, err := NewRunner(t.Context(), workflow, producerRegistry(nil), nil)
+	runner, err := NewRunner(t.Context(), workflow, producerRegistry(nil), localFiles(nil))
 	if err != nil {
 		t.Fatalf("NewRunner: unexpected error: %v", err)
 	}

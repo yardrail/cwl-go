@@ -32,7 +32,7 @@ const (
 
 // pmMap returns an empty path map over the two notional directories.
 func pmMap() *PathMap {
-	return NewPathMap(pmWork, pmStage)
+	return localPathMap(pmWork, pmStage)
 }
 
 // pmHostFile returns a File that names a host path and nothing else.

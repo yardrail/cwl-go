@@ -385,7 +385,10 @@ func TestRequiredOutputWithNoGlobAtAll(t *testing.T) {
 
 // relTestCollector builds a collector rooted at dir, which is all [outputCollector.relocate] reads.
 func relTestCollector(dir string) *outputCollector {
-	return newOutputCollector(outTestTool(), dir, NewLocalDirFS(dir), nil)
+	collector := newOutputCollector(outTestTool(), dir, NewLocalDirFS(dir), nil)
+	collector.setFiles(LocalResolver())
+
+	return collector
 }
 
 // relFile builds a File value naming local under the given basename, the way an expression that

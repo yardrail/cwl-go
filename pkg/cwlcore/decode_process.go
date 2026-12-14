@@ -1,6 +1,11 @@
 package cwlcore
 
-import "github.com/yardrail/cwl-go/pkg/salad"
+import (
+	"maps"
+	"slices"
+
+	"github.com/yardrail/cwl-go/pkg/salad"
+)
 
 // Decoders for each concrete process class and the shared ProcessBase.
 
@@ -26,6 +31,8 @@ func (d *decoder) processBase(m *salad.MapNode) ProcessBase {
 		Requirements: d.requirements(m, keyRequirements),
 		Hints:        d.hints(m, keyHints),
 		Intent:       d.textList(m, keyIntent),
+		Namespaces:   maps.Clone(d.vocab.namespaces),
+		Schemas:      slices.Clone(d.vocab.schemas),
 		loader:       d.loader,
 	}
 }

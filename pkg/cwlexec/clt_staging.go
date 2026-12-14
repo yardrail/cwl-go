@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -54,6 +53,7 @@ func StageInitialWorkDir(mapper *PathMap, scope *cwlcore.RequirementScope, input
 			outroot:   "",
 			exitCode:  0,
 			checksums: outComputeChecksums,
+			files:     DenyResolver(),
 		},
 		ctx: &cwlcore.EvalContext{Inputs: outExpressionObject(inputs), Self: nil, Runtime: rt},
 	}
@@ -579,65 +579,4 @@ func (m *PathMap) tryCopyDirect(source string, dst WriteFS, rel string) (bool, e
 	}
 
 	return opt.CopyDirect(source, dst, rel)
-}
-
-// copyLocalToFS reads from a local host path and writes through a [WriteFS].
-// Used by output collection when relocating files outside the output directory.
-func copyLocalToFS(source string, dst WriteFS, rel string) error {
-	info, err := os.Stat(source)
-	if err != nil {
-		return err
-	}
-
-	if info.IsDir() {
-		return copyLocalTreeFS(source, dst, rel)
-	}
-
-	return copyLocalFileFS(source, dst, rel)
-}
-
-func copyLocalTreeFS(source string, dst WriteFS, rel string) error {
-	entries, err := os.ReadDir(source)
-	if err != nil {
-		return err
-	}
-
-	err = dst.MkdirAll(rel, stageDirPerm)
-	if err != nil {
-		return err
-	}
-
-	for _, entry := range entries {
-		childSrc := filepath.Join(source, entry.Name())
-		childRel := rel + "/" + entry.Name()
-
-		if entry.IsDir() {
-			err = copyLocalTreeFS(childSrc, dst, childRel)
-		} else {
-			err = copyLocalFileFS(childSrc, dst, childRel)
-		}
-
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func copyLocalFileFS(source string, dst WriteFS, rel string) error {
-	src, err := os.Open(filepath.Clean(source))
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-
-	w, err := dst.Create(rel)
-	if err != nil {
-		return err
-	}
-
-	_, copyErr := io.Copy(w, src)
-
-	return errors.Join(copyErr, w.Close())
 }

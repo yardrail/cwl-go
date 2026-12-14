@@ -387,7 +387,7 @@ func TestApplyCarriesOutThePlan(t *testing.T) {
 	source := outWriteFile(t, host, execSourceName, execGreeting)
 	outWriteFile(t, host, filepath.Join(stgTreeName, "inner.txt"), execGreeting)
 
-	mapper := NewPathMap(work, work)
+	mapper := localPathMap(work, work)
 
 	plan := []error{
 		mapper.Stage(pmHostFile(source), execSourceName, false),
@@ -471,7 +471,7 @@ func TestApplyFailures(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			mapper := NewPathMap(work, work)
+			mapper := localPathMap(work, work)
 			mapper.add(&testCase.mapping, nil)
 
 			wFS := NewLocalDirFS(work)
@@ -490,7 +490,7 @@ func TestApplySkipsAValueAlreadyInPlace(t *testing.T) {
 	work := t.TempDir()
 	local := outWriteFile(t, work, execSourceName, execGreeting)
 
-	mapper := NewPathMap(work, work)
+	mapper := localPathMap(work, work)
 	mapper.add(&PathMapping{Resolved: local, Target: local, Action: StageLink}, nil)
 
 	wFS := NewLocalDirFS(work)
@@ -603,7 +603,7 @@ func TestCopyToReportsADanglingLink(t *testing.T) {
 }
 
 // stgMapper returns a PathMap with no resolver, exercising the local fallback path.
-func stgMapper() *PathMap { return NewPathMap("", "") }
+func stgMapper() *PathMap { return localPathMap("", "") }
 
 // stgRestore puts a mode back so that the temporary directory holding it can still be removed.
 func stgRestore(t *testing.T, path string, mode os.FileMode) {

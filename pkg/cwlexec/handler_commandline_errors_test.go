@@ -361,9 +361,14 @@ func TestCloseInvocationReportsCleanupFailures(t *testing.T) {
 
 	blocker := outWriteFile(t, t.TempDir(), "blocker", execGreeting)
 
-	local, err := newLocalInvocation("", "")
+	dirs, err := newLocalInvocation("", "")
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	local, ok := dirs.inv.(*localInvocation)
+	if !ok {
+		t.Fatalf("newLocalInvocation built a %T", dirs.inv)
 	}
 
 	// Override the scratch path with an unremovable one.

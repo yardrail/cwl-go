@@ -82,7 +82,7 @@ func (d *Document) DecodeAll() (map[string]Process, error) {
 	}
 
 	nodes, _ := graphNodes(d.doc.Root)
-	dec := d.loader.decoder(d.schema, d.declared)
+	dec := d.decoder()
 	decoded := dec.decodeProcesses(nodes, nil)
 
 	err := dec.err()
@@ -113,7 +113,76 @@ func (d *Document) DecodeNode(node salad.Node) (Process, error) {
 		return nil, ErrUnboundDocument
 	}
 
-	return d.loader.decoder(d.schema, d.declared).single(node)
+	return d.decoder().single(node)
+}
+
+// Document directives recorded on decoded processes.
+const (
+	dirNamespaces = "$namespaces"
+	dirSchemas    = "$schemas"
+)
+
+// decoder starts a decode run over the document with its loader, recording the document's vocabulary on
+// every process.
+func (d *Document) decoder() *decoder {
+	dec := d.loader.decoder(d.schema, d.declared)
+	dec.vocab = documentVocabulary(d.doc.Metadata)
+
+	return dec
+}
+
+// vocabulary is a document's $namespaces (prefix to IRI) and $schemas.
+type vocabulary struct {
+	namespaces map[string]string
+	schemas    []string
+}
+
+// documentVocabulary reads the $namespaces and $schemas directives of a document's metadata. Entries
+// that are not strings are skipped; the schema validator has already reported them.
+func documentVocabulary(meta *salad.MapNode) vocabulary {
+	vocab := vocabulary{namespaces: nil, schemas: nil}
+	if meta == nil {
+		return vocab
+	}
+
+	if spaces, ok := meta.Get(dirNamespaces); ok {
+		if m, isMap := salad.AsMap(spaces); isMap {
+			vocab.namespaces = make(map[string]string, m.Len())
+
+			for prefix, value := range m.All() {
+				if iri, isText := salad.AsString(value); isText {
+					vocab.namespaces[prefix] = iri
+				}
+			}
+		}
+	}
+
+	declared, _ := meta.Get(dirSchemas)
+	vocab.schemas = stringItems(declared)
+
+	return vocab
+}
+
+// stringItems returns a string node, or the strings of a sequence node, as a list; nil for anything else.
+func stringItems(node salad.Node) []string {
+	if s, ok := salad.AsString(node); ok {
+		return []string{s}
+	}
+
+	seq, ok := salad.AsSeq(node)
+	if !ok {
+		return nil
+	}
+
+	out := make([]string, 0, seq.Len())
+
+	for _, item := range seq.Items() {
+		if s, isText := salad.AsString(item); isText {
+			out = append(out, s)
+		}
+	}
+
+	return out
 }
 
 // bound reports whether a Loader produced the document, rather than it being a zero value. A Loader sets
@@ -163,7 +232,7 @@ func (d *Document) decodeTarget(fragment string) (Process, error) {
 
 // decodeLinked decodes all processes, links local run references, and returns the entry process.
 func (d *Document) decodeLinked(nodes []salad.Node, entry salad.Node) (Process, error) {
-	dec := d.loader.decoder(d.schema, d.declared)
+	dec := d.decoder()
 
 	decoded := dec.decodeProcesses(nodes, entry)
 	if decoded.selected == nil {

@@ -7,28 +7,8 @@ import (
 	"path/filepath"
 )
 
-// WriteFS extends [fs.FS] with write operations for staging and output collection.
-// Names follow [fs.FS] conventions: slash-separated, unrooted, no escaping "..".
-type WriteFS interface {
-	fs.FS
-	Create(name string) (io.WriteCloser, error)
-	MkdirAll(name string, perm fs.FileMode) error
-	// Symlink creates newname as a symbolic link pointing at oldname.
-	// oldname may be absolute (it is a symlink target, not an FS-relative name).
-	Symlink(oldname, newname string) error
-	Remove(name string) error
-	Rename(oldname, newname string) error
-}
-
-// GlobFS is an optional [WriteFS] interface for glob pattern matching.
-type GlobFS interface {
-	Glob(pattern string) ([]string, error)
-}
-
-// SymlinkEvaluator is an optional [WriteFS] interface for resolving symlink chains.
-type SymlinkEvaluator interface {
-	EvalSymlinks(name string) (string, error)
-}
+// LocalDirFS, the built-in local [WriteFS], and the local-directory helpers: I/O code, which the guard in
+// pkg/cwlcore/fetch_guard_test.go keeps to the entry points it names.
 
 // Interface compliance checks.
 var (
@@ -42,6 +22,16 @@ var (
 // LocalDirFS is a [WriteFS] backed by a real directory on the local filesystem.
 type LocalDirFS struct {
 	root string
+}
+
+// outdirFS returns outfs, or for a nil one a [LocalDirFS] rooted at dir: a caller of [CollectOutputs]
+// or [LoadOutputJSON] that passes no output FS is saying its output directory is local.
+func outdirFS(outfs WriteFS, dir string) WriteFS {
+	if outfs != nil {
+		return outfs
+	}
+
+	return NewLocalDirFS(dir)
 }
 
 // NewLocalDirFS returns a [LocalDirFS] rooted at the given absolute directory path.

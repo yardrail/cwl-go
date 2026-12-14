@@ -737,7 +737,7 @@ func TestCancelationIsReportedForADirectoryToo(t *testing.T) {
 	cancel()
 
 	_, err := ParseJobOrder(ctx, filepath.Join(jobFixtures(t), "job.yml"),
-		[]byte("d: {class: Directory, location: dir}"), jobDirTool())
+		[]byte("d: {class: Directory, location: dir}"), jobDirTool(), WithJobFiles(LocalResolver()))
 	if err == nil {
 		t.Fatal("expected the canceled context to stop the load")
 	}

@@ -95,7 +95,7 @@ func jobFixtures(t *testing.T) string {
 func jobParse(t *testing.T, dir, src string, p cwlcore.Process) (map[string]any, error) {
 	t.Helper()
 
-	return ParseJobOrder(t.Context(), filepath.Join(dir, "job.yml"), []byte(src), p)
+	return ParseJobOrder(t.Context(), filepath.Join(dir, "job.yml"), []byte(src), p, WithJobFiles(LocalResolver()))
 }
 
 // jobMustParse is jobParse for a job order that must load cleanly.
@@ -203,7 +203,12 @@ func TestLoadJobOrderResolvesRelativeLocationAgainstTheJobFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			values, err := LoadJobOrder(t.Context(), filepath.Join(fixtures, "jobs", name), tool)
+			values, err := LoadJobOrder(
+				t.Context(),
+				filepath.Join(fixtures, "jobs", name),
+				tool,
+				WithJobFiles(LocalResolver()),
+			)
 			if err != nil {
 				t.Fatalf("loading job order: %v", err)
 			}
@@ -236,7 +241,13 @@ func TestTheSameJobBytesResolveDifferentlyFromDifferentDirectories(t *testing.T)
 
 			dir := jobWriteFile(t, "data.txt", want)
 
-			values, err := ParseJobOrder(t.Context(), filepath.Join(dir, "job.yml"), src, jobFileTool())
+			values, err := ParseJobOrder(
+				t.Context(),
+				filepath.Join(dir, "job.yml"),
+				src,
+				jobFileTool(),
+				WithJobFiles(LocalResolver()),
+			)
 			if err != nil {
 				t.Fatalf("loading job order: %v", err)
 			}
@@ -283,7 +294,12 @@ func jobAssertLocatedAt(t *testing.T, file *cwlcore.File, want string) {
 func TestLoadJobOrderReportsAnUnreadableJobFile(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadJobOrder(t.Context(), filepath.Join(t.TempDir(), "absent.yml"), jobTool())
+	_, err := LoadJobOrder(
+		t.Context(),
+		filepath.Join(t.TempDir(), "absent.yml"),
+		jobTool(),
+		WithJobFiles(LocalResolver()),
+	)
 	if err == nil {
 		t.Fatal("expected an error for a job file that does not exist")
 	}
@@ -294,7 +310,12 @@ func TestLoadJobOrderReportsAnUnreadableJobFile(t *testing.T) {
 func TestLoadJobOrderRejectsMalformedYAML(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadJobOrder(t.Context(), filepath.Join(jobFixtures(t), "jobs", "broken.yml"), jobTool())
+	_, err := LoadJobOrder(
+		t.Context(),
+		filepath.Join(jobFixtures(t), "jobs", "broken.yml"),
+		jobTool(),
+		WithJobFiles(LocalResolver()),
+	)
 	if err == nil {
 		t.Fatal("expected a parse error")
 	}
@@ -303,7 +324,12 @@ func TestLoadJobOrderRejectsMalformedYAML(t *testing.T) {
 func TestParseJobOrderRejectsAJobThatIsNotAMapping(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadJobOrder(t.Context(), filepath.Join(jobFixtures(t), "jobs", "not-a-mapping.yml"), jobTool())
+	_, err := LoadJobOrder(
+		t.Context(),
+		filepath.Join(jobFixtures(t), "jobs", "not-a-mapping.yml"),
+		jobTool(),
+		WithJobFiles(LocalResolver()),
+	)
 	if err == nil {
 		t.Fatal("expected an error for a sequence at the top level")
 	}
@@ -314,7 +340,7 @@ func TestParseJobOrderRejectsAJobThatIsNotAMapping(t *testing.T) {
 func TestParseJobOrderRejectsANilProcess(t *testing.T) {
 	t.Parallel()
 
-	_, err := ParseJobOrder(t.Context(), "job.yml", []byte("{}"), nil)
+	_, err := ParseJobOrder(t.Context(), "job.yml", []byte("{}"), nil, WithJobFiles(LocalResolver()))
 	if err == nil {
 		t.Fatal("expected an error for a nil process")
 	}
@@ -325,7 +351,7 @@ func TestParseJobOrderRejectsANilProcess(t *testing.T) {
 func TestParseJobOrderRequiresAnAbsolutePath(t *testing.T) {
 	t.Parallel()
 
-	_, err := ParseJobOrder(t.Context(), "job.yml", []byte("{}"), jobTool())
+	_, err := ParseJobOrder(t.Context(), "job.yml", []byte("{}"), jobTool(), WithJobFiles(LocalResolver()))
 	if err == nil {
 		t.Fatal("expected an error for a relative job order path")
 	}
@@ -676,7 +702,7 @@ func TestJobOrderHonoursContextCancelation(t *testing.T) {
 
 	src := "message: {class: File, location: files/hello.txt}\nworkdir: {class: Directory, location: dir}"
 
-	_, err := ParseJobOrder(ctx, filepath.Join(fixtures, "job.yml"), []byte(src), tool)
+	_, err := ParseJobOrder(ctx, filepath.Join(fixtures, "job.yml"), []byte(src), tool, WithJobFiles(LocalResolver()))
 	if err == nil {
 		t.Fatal("expected the canceled context to stop the load")
 	}

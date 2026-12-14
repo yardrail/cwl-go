@@ -9,25 +9,18 @@ type stubFetcher struct{}
 var _ Fetcher = stubFetcher{}
 
 func (stubFetcher) FetchText(string) ([]byte, error)        { return nil, nil }
-func (stubFetcher) Exists(string) bool                      { return false }
+func (stubFetcher) Exists(string) (bool, error)             { return false, nil }
 func (stubFetcher) Normalize(_, ref string) (string, error) { return ref, nil }
 
 func TestLoaderOptions(t *testing.T) {
 	t.Parallel()
 
-	fetcher := stubFetcher{}
-
 	var cfg loaderConfig
 	for _, opt := range []LoaderOption{
-		WithFetcher(fetcher),
 		WithBaseURL("file:///workspace/"),
 		WithSkipLinkCheck(true),
 	} {
 		opt(&cfg)
-	}
-
-	if cfg.fetcher != Fetcher(fetcher) {
-		t.Error("WithFetcher did not set the fetcher")
 	}
 
 	if cfg.baseURL != "file:///workspace/" {
@@ -42,13 +35,18 @@ func TestLoaderOptions(t *testing.T) {
 func TestNewLoaderAppliesOptions(t *testing.T) {
 	t.Parallel()
 
-	l := NewLoader(WithBaseURL("file:///a/"), WithSkipLinkCheck(true))
+	l := NewLoader(nil, WithBaseURL("file:///a/"), WithSkipLinkCheck(true))
 	if l.cfg.baseURL != "file:///a/" || !l.cfg.skipLinkCheck {
 		t.Errorf("NewLoader did not apply its options: %+v", l.cfg)
 	}
 
-	if NewLoader().cfg.fetcher != nil {
-		t.Error("a loader with no options should have no fetcher configured")
+	if _, denied := NewLoader(nil).Fetcher().(denyFetcher); !denied {
+		t.Error("a loader built with a nil fetcher should deny every fetch")
+	}
+
+	fetcher := stubFetcher{}
+	if NewLoader(fetcher).Fetcher() != Fetcher(fetcher) {
+		t.Error("NewLoader did not keep the fetcher it was given")
 	}
 }
 

@@ -71,14 +71,14 @@ func Parse(name string, src []byte) (Node, error) {
 // parseError converts a goccy parse failure into a *Error.
 func parseError(name string, err error) *Error {
 	if syntax, ok := errors.AsType[*yaml.SyntaxError](err); ok {
-		return &Error{Msg: syntax.Message, Children: nil, Loc: tokenLoc(name, syntax.Token), Warning: false}
+		return &Error{Msg: syntax.Message, Children: nil, Loc: tokenLoc(name, syntax.Token), Warning: false, Cause: nil}
 	}
 
 	// Verified dead against goccy v1.19.2: a duplicate mapping key is always
 	// reported as a *yaml.SyntaxError, caught above, never as this distinct
 	// error type. Kept for whichever goccy version does use it.
 	if dup, ok := errors.AsType[*yaml.DuplicateKeyError](err); ok {
-		return &Error{Msg: dup.Message, Children: nil, Loc: tokenLoc(name, dup.Token), Warning: false}
+		return &Error{Msg: dup.Message, Children: nil, Loc: tokenLoc(name, dup.Token), Warning: false, Cause: nil}
 	}
 
 	// Unreachable alongside it, for the same reason: every parser.ParseBytes
@@ -92,6 +92,7 @@ func parseError(name string, err error) *Error {
 			End:   Position{Line: 0, Column: 0, Offset: 0},
 		},
 		Warning: false,
+		Cause:   nil,
 	}
 }
 

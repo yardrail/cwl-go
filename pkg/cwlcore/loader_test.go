@@ -35,7 +35,7 @@ func loadExtensionSchemaSource(t *testing.T, src string) *salad.LoadedSchema {
 
 	mount := "file://" + filepath.ToSlash(dir) + "/"
 
-	ls, err := salad.LoadExtensionSchema(mount+"ext.yml", salad.WithFetcher(salad.NewFSFetcher(os.DirFS(dir), mount)))
+	ls, err := salad.LoadExtensionSchema(salad.NewFSFetcher(os.DirFS(dir), mount), mount+"ext.yml")
 	if err != nil {
 		t.Fatalf("loading extension schema: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestNewLoaderCollapsesDuplicateExtensions(t *testing.T) {
 func TestNewLoaderRejectsInvalidExtensions(t *testing.T) {
 	t.Parallel()
 
-	noSchemaDoc := &salad.LoadedSchema{Schema: nil, Context: nil, Loader: nil, Metadata: nil, SchemaDoc: nil}
+	noSchemaDoc := &salad.LoadedSchema{Schema: nil, Context: nil, Metadata: nil, SchemaDoc: nil}
 
 	tests := []struct {
 		name string
@@ -476,7 +476,7 @@ func resolvedGraph(t *testing.T, version string) *salad.Document {
 		t.Fatalf("schema %s: %v", version, err)
 	}
 
-	doc, err := loaded.Loader.LoadNode(parsed, adoptURI)
+	doc, err := loaded.NewLoader(nil).LoadNode(parsed, adoptURI)
 	if err != nil {
 		t.Fatalf("resolving: %v", err)
 	}

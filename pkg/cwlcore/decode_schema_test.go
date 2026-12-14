@@ -285,8 +285,8 @@ func TestLoadedSchemaCarriesTheLoader(t *testing.T) {
 		t.Fatalf("LoadedSchema: %v", err)
 	}
 
-	if loaded.Loader == nil || loaded.Context == nil || loaded.Schema == nil {
-		t.Fatalf("LoadedSchema returned %+v, want a loader, a context and a schema", loaded)
+	if loaded.Context == nil || loaded.Schema == nil {
+		t.Fatalf("LoadedSchema returned %+v, want a context and a schema", loaded)
 	}
 
 	schema, _ := Schema()
@@ -391,8 +391,8 @@ func loadExtensionSchema(t *testing.T) *salad.LoadedSchema {
 	mount := "file://" + dir + "/"
 
 	ls, err := salad.LoadExtensionSchema(
+		salad.NewFSFetcher(os.DirFS(dir), mount),
 		mount+filepath.Base(abs),
-		salad.WithFetcher(salad.NewFSFetcher(os.DirFS(dir), mount)),
 	)
 	if err != nil {
 		t.Fatalf("loading extension schema %s: %v", name, err)

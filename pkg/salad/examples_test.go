@@ -20,7 +20,7 @@ func examplePath(name string) string {
 func exampleContext(t *testing.T, name string) *Context {
 	t.Helper()
 
-	loader := NewLoader(WithContext(saladBootstrapContext()), WithSkipLinkCheck(true))
+	loader := NewLoader(NewDefaultFetcher(), WithContext(saladBootstrapContext()), WithSkipLinkCheck(true))
 
 	doc, err := loader.Load(examplePath(name + "_schema.yml"))
 	if err != nil {
@@ -82,7 +82,7 @@ func TestSpecExamples(t *testing.T) {
 			t.Parallel()
 
 			ctx := exampleContext(t, tc.name)
-			loader := NewLoader(WithContext(ctx), WithSkipLinkCheck(true))
+			loader := NewLoader(NewDefaultFetcher(), WithContext(ctx), WithSkipLinkCheck(true))
 
 			doc, err := loader.Load(examplePath(tc.name + "_src.yml"))
 			if err != nil {

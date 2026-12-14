@@ -28,7 +28,7 @@ $graph:
 func resolveDSL(t *testing.T, field, value string) Node {
 	t.Helper()
 
-	loader := NewLoader(WithContext(schemaContext(t, dslSchema)), WithSkipLinkCheck(true))
+	loader := NewLoader(nil, WithContext(schemaContext(t, dslSchema)), WithSkipLinkCheck(true))
 
 	doc, err := loader.LoadNode(mustParse(t, testFile, field+": "+value+"\n"), "http://example.com/doc")
 	if err != nil {
@@ -77,7 +77,7 @@ func TestTypeDSLExpansion(t *testing.T) {
 func TestTypeDSLRejectsBracketsInTheMiddle(t *testing.T) {
 	t.Parallel()
 
-	loader := NewLoader(WithContext(schemaContext(t, dslSchema)), WithSkipLinkCheck(true))
+	loader := NewLoader(nil, WithContext(schemaContext(t, dslSchema)), WithSkipLinkCheck(true))
 
 	_, err := loader.LoadNode(mustParse(t, testFile, `extype: "string[]x"`), "http://example.com/doc")
 	if err == nil {
@@ -88,7 +88,7 @@ func TestTypeDSLRejectsBracketsInTheMiddle(t *testing.T) {
 func TestTypeDSLRejectsAMalformedMemberInAList(t *testing.T) {
 	t.Parallel()
 
-	loader := NewLoader(WithContext(schemaContext(t, dslSchema)), WithSkipLinkCheck(true))
+	loader := NewLoader(nil, WithContext(schemaContext(t, dslSchema)), WithSkipLinkCheck(true))
 
 	_, err := loader.LoadNode(mustParse(t, testFile, `extype: ["foo[bar", string]`), "http://example.com/doc")
 	if err == nil {

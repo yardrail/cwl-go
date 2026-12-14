@@ -91,15 +91,15 @@ func TestDefaultFetcherReadsFiles(t *testing.T) {
 		t.Errorf("FetchText = %q, want the file's contents", body)
 	}
 
-	if !fetcher.Exists(docURL) {
+	if !exists(t, fetcher, docURL) {
 		t.Error("Exists must report an existing file")
 	}
 
-	if fetcher.Exists(docURL + ".missing") {
+	if exists(t, fetcher, docURL+".missing") {
 		t.Error("Exists must not report a missing file")
 	}
 
-	if fetcher.Exists("gopher://example.com/x") {
+	if exists(t, fetcher, "gopher://example.com/x") {
 		t.Error("Exists must not report an unsupported scheme")
 	}
 
@@ -133,11 +133,11 @@ func TestFSFetcher(t *testing.T) {
 		t.Errorf("FetchText = %q, want the embedded contents", body)
 	}
 
-	if !fetcher.Exists(docURL) || fetcher.Exists("file:///embedded/missing.yml") {
+	if !exists(t, fetcher, docURL) || exists(t, fetcher, "file:///embedded/missing.yml") {
 		t.Error("Exists must follow the mounted file system")
 	}
 
-	if fetcher.Exists("file:///elsewhere/doc.yml") {
+	if exists(t, fetcher, "file:///elsewhere/doc.yml") {
 		t.Error("Exists must report false for a URL outside the mount point")
 	}
 
@@ -155,7 +155,7 @@ func TestLoaderReadsThroughAnFSFetcher(t *testing.T) {
 		docChild: &fstest.MapFile{Data: []byte("id: kid\n")},
 	}
 	loader := NewLoader(
-		WithFetcher(NewFSFetcher(fsys, "file:///embedded/")),
+		NewFSFetcher(fsys, "file:///embedded/"),
 		WithContext(schemaContext(t, identSchema)),
 		WithSkipLinkCheck(true),
 	)
@@ -310,7 +310,7 @@ func TestDefaultFetcherRejectsAMalformedURL(t *testing.T) {
 		t.Error("FetchText must reject a URL that fails url.Parse")
 	}
 
-	if fetcher.Exists("%zz") {
+	if exists(t, fetcher, "%zz") {
 		t.Error("Exists must reject a URL that fails url.Parse")
 	}
 }
@@ -331,11 +331,11 @@ func TestDefaultFetcherExistsOverHTTP(t *testing.T) {
 
 	fetcher := NewDefaultFetcher(WithCacheDir(""), WithHTTPClient(server.Client()))
 
-	if !fetcher.Exists(server.URL + "/doc.yml") {
+	if !exists(t, fetcher, server.URL+"/doc.yml") {
 		t.Error("Exists must report true for a 200 response")
 	}
 
-	if fetcher.Exists(server.URL + "/missing.yml") {
+	if exists(t, fetcher, server.URL+"/missing.yml") {
 		t.Error("Exists must report false for a non-200 response")
 	}
 }
@@ -377,15 +377,6 @@ func TestNormalizeURLAndPathToURLReportAbsFailure(t *testing.T) {
 	}
 }
 
-func TestUserCacheDirReportsAbsence(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", "")
-	t.Setenv("HOME", "")
-
-	if got := userCacheDir(); got != "" {
-		t.Errorf("userCacheDir() = %q, want empty when neither XDG_CACHE_HOME nor HOME is set", got)
-	}
-}
-
 func TestExistsAcceptsAnythingPresent(t *testing.T) {
 	t.Parallel()
 
@@ -422,7 +413,7 @@ func TestExistsAcceptsAnythingPresent(t *testing.T) {
 				t.Fatalf("Normalize: %v", err)
 			}
 
-			if got := fetcher.Exists(docURL); got != tc.want {
+			if got := exists(t, fetcher, docURL); got != tc.want {
 				t.Errorf("Exists(%s) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
@@ -446,4 +437,16 @@ func assertDirIsNotADocument(t *testing.T, fetcher *DefaultFetcher, dir string) 
 	if err == nil {
 		t.Error("a directory exists as a link target but must not fetch as a document")
 	}
+}
+
+// exists calls f.Exists, failing the test if the fetcher could not check u.
+func exists(t *testing.T, f Fetcher, u string) bool {
+	t.Helper()
+
+	ok, err := f.Exists(u)
+	if err != nil {
+		t.Fatalf("Exists(%s): %v", u, err)
+	}
+
+	return ok
 }

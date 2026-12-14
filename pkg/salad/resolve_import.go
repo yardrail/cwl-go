@@ -31,7 +31,7 @@ func (r *resolver) resolveInclude(m *MapNode, sc scope) (Node, error) {
 
 	text, err := r.fetcher.FetchText(target)
 	if err != nil {
-		return nil, Errorf(m.Loc(), "cannot $include %s: %s", target, err)
+		return nil, Wrapf(m.Loc(), err, "cannot $include %s: %s", target, err)
 	}
 
 	return NewStringNode(m.Loc(), string(text)), nil
@@ -41,7 +41,7 @@ func (r *resolver) resolveInclude(m *MapNode, sc scope) (Node, error) {
 func (r *resolver) normalize(sc scope, ref string, loc SourceLine) (string, error) {
 	target, err := r.fetcher.Normalize(sc.fileBase, sc.ctx.expandPrefix(ref))
 	if err != nil {
-		return "", Errorf(loc, "cannot resolve %q against %q: %s", ref, sc.fileBase, err)
+		return "", Wrapf(loc, err, "cannot resolve %q against %q: %s", ref, sc.fileBase, err)
 	}
 
 	return target, nil

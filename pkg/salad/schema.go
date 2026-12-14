@@ -19,16 +19,15 @@ type LoadedSchema struct {
 	Schema *Schema
 	// Context is the context and vocabulary used when resolving instance documents.
 	Context *Context
-	// Loader resolves $import/$include in instance documents.
-	Loader *Loader
 	// Metadata holds the schema document's own $namespaces, $schemas and $base directives.
 	Metadata *MapNode
 	// SchemaDoc is the resolved schema document root, retained for [MergeSchemas].
 	SchemaDoc Node
 }
 
-// LoadSchema loads, validates, and flattens a Schema Salad schema document.
-func LoadSchema(ref string, opts ...LoaderOption) (*LoadedSchema, error) {
+// LoadSchema loads, validates, and flattens a Schema Salad schema document, reading it through f (nil is
+// [DenyFetcher]).
+func LoadSchema(f Fetcher, ref string, opts ...LoaderOption) (*LoadedSchema, error) {
 	meta, metaCtx, err := Metaschema()
 	if err != nil {
 		// Practically unreachable: Metaschema() is a process-wide memoized
@@ -38,7 +37,7 @@ func LoadSchema(ref string, opts ...LoaderOption) (*LoadedSchema, error) {
 		return nil, err
 	}
 
-	doc, err := NewLoader(withContext(opts, metaCtx)...).Load(ref)
+	doc, err := NewLoader(f, withContext(opts, metaCtx)...).Load(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -62,15 +61,24 @@ func LoadSchema(ref string, opts ...LoaderOption) (*LoadedSchema, error) {
 	return &LoadedSchema{
 		Schema:    schema,
 		Context:   ctx,
-		Loader:    NewLoader(WithContext(ctx)),
 		Metadata:  doc.Metadata,
 		SchemaDoc: doc.Root,
 	}, nil
 }
 
-// LoadAndValidate loads and validates an instance document against the schema.
-func (ls *LoadedSchema) LoadAndValidate(ref string, opts ...ValidateOption) (*Document, error) {
-	if ls == nil || ls.Loader == nil || ls.Schema == nil {
+// NewLoader builds a loader for instance documents of the schema: it resolves them with the schema's
+// context and fetches through f (nil is [DenyFetcher]). Options after the context override it.
+func (ls *LoadedSchema) NewLoader(f Fetcher, opts ...LoaderOption) *Loader {
+	all := make([]LoaderOption, 0, len(opts)+1)
+	all = append(all, WithContext(ls.Context))
+
+	return NewLoader(f, append(all, opts...)...)
+}
+
+// LoadAndValidate loads, through f (nil is [DenyFetcher]), and validates an instance document against the
+// schema.
+func (ls *LoadedSchema) LoadAndValidate(f Fetcher, ref string, opts ...ValidateOption) (*Document, error) {
+	if ls == nil || ls.Schema == nil {
 		return nil, Errorf(
 			SourceLine{
 				File:  ref,
@@ -82,7 +90,7 @@ func (ls *LoadedSchema) LoadAndValidate(ref string, opts ...ValidateOption) (*Do
 		)
 	}
 
-	doc, err := ls.Loader.Load(ref)
+	doc, err := ls.NewLoader(f).Load(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -97,14 +105,15 @@ func (ls *LoadedSchema) LoadAndValidate(ref string, opts ...ValidateOption) (*Do
 
 // LoadExtensionSchema loads a schema without flattening, for use with [MergeSchemas].
 // Validation uses non-strict mode so that extensions referencing types from
-// other schemas (e.g. extends: cwl:Process) produce warnings, not errors.
-func LoadExtensionSchema(ref string, opts ...LoaderOption) (*LoadedSchema, error) {
+// other schemas (e.g. extends: cwl:Process) produce warnings, not errors. The schema is read through f
+// (nil is [DenyFetcher]).
+func LoadExtensionSchema(f Fetcher, ref string, opts ...LoaderOption) (*LoadedSchema, error) {
 	meta, metaCtx, err := Metaschema()
 	if err != nil {
 		return nil, err
 	}
 
-	doc, err := NewLoader(withContext(opts, metaCtx)...).Load(ref)
+	doc, err := NewLoader(f, withContext(opts, metaCtx)...).Load(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +131,6 @@ func LoadExtensionSchema(ref string, opts ...LoaderOption) (*LoadedSchema, error
 	return &LoadedSchema{
 		Schema:    nil,
 		Context:   ctx,
-		Loader:    nil,
 		Metadata:  doc.Metadata,
 		SchemaDoc: doc.Root,
 	}, nil
@@ -176,7 +184,6 @@ func MergeSchemas(base, ext *LoadedSchema) (*LoadedSchema, error) {
 	return &LoadedSchema{
 		Schema:    schema,
 		Context:   mergedCtx,
-		Loader:    NewLoader(WithContext(mergedCtx)),
 		Metadata:  base.Metadata,
 		SchemaDoc: merged,
 	}, nil
@@ -247,7 +254,7 @@ func loadMetaschema() *metaschemaLoad {
 func loadMetaschemaFrom(fsys fs.FS) *metaschemaLoad {
 	ctx := saladBootstrapContext()
 
-	loader := NewLoader(WithFetcher(NewFSFetcher(fsys, metaschemaMount)), WithContext(ctx))
+	loader := NewLoader(NewFSFetcher(fsys, metaschemaMount), WithContext(ctx))
 
 	doc, err := loader.Load(metaschemaRef)
 	if err != nil {

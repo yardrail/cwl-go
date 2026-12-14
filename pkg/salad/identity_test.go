@@ -56,7 +56,7 @@ func loadIdentityDoc(t *testing.T, body string) (*Document, error) {
 	t.Helper()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(map[string]string{docSimple: "$base: " + wfBase + "\n" + body})),
+		newMemFetcher(map[string]string{docSimple: "$base: " + wfBase + "\n" + body}),
 		WithContext(schemaContext(t, identityLinkSchema)),
 	)
 

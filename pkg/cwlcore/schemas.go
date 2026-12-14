@@ -77,8 +77,8 @@ func unsupportedVersion(version string) error {
 // loadLoopSchema loads the vendored cwltool:Loop extension schema.
 func loadLoopSchema() (*salad.LoadedSchema, error) {
 	return salad.LoadExtensionSchema(
+		salad.NewFSFetcher(schemaExtFS, schemaExtMountURL),
 		schemaExtMountURL+loopSchemaRef,
-		salad.WithFetcher(salad.NewFSFetcher(schemaExtFS, schemaExtMountURL)),
 		salad.WithBaseURL(schemaExtMountURL),
 	)
 }
@@ -86,8 +86,8 @@ func loadLoopSchema() (*salad.LoadedSchema, error) {
 // loadEmbeddedSchema loads and flattens one vendored schema from its [embed.FS].
 func loadEmbeddedSchema(set schemaSet) (*salad.LoadedSchema, error) {
 	return salad.LoadSchema(
+		salad.NewFSFetcher(set.files, set.mountURL),
 		set.sourceURL(),
-		salad.WithFetcher(salad.NewFSFetcher(set.files, set.mountURL)),
 		salad.WithBaseURL(set.mountURL),
 	)
 }

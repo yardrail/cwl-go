@@ -215,7 +215,7 @@ func buildFixtureContext(t *testing.T, files map[string]string) (*Context, error
 	}
 
 	loader := NewLoader(
-		WithFetcher(NewFSFetcher(fsys, testSchemaMount)),
+		NewFSFetcher(fsys, testSchemaMount),
 		WithContext(saladBootstrapContext()),
 		WithSkipLinkCheck(true),
 	)

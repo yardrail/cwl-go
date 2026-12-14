@@ -6,8 +6,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
 )
@@ -22,23 +20,6 @@ type outFileStats struct {
 	checksum string // "sha1$<hex>"
 	head     []byte // first joMaxContentsBytes bytes
 	size     int64
-}
-
-// outDigest reads the file and returns its size, checksum and leading bytes.
-func outDigest(local string) (outFileStats, error) {
-	file, err := os.Open(filepath.Clean(local))
-	if err != nil {
-		return outFileStats{}, err
-	}
-
-	stats, hashErr := outHashAll(file)
-
-	readErr := errors.Join(hashErr, file.Close())
-	if readErr != nil {
-		return outFileStats{}, readErr
-	}
-
-	return stats, nil
 }
 
 // outDigestFS reads the file from an [fs.FS] and returns its size, checksum and leading bytes.
@@ -126,23 +107,6 @@ func outMeasureFS(fsys fs.FS, name string, need outNeed, known fs.FileInfo) (out
 	}
 
 	return outFileStats{checksum: "", head: nil, size: info.Size()}, nil
-}
-
-// outHead reads the leading bytes of a host file; see [outReadHead].
-func outHead(local string) (outFileStats, error) {
-	file, err := os.Open(filepath.Clean(local))
-	if err != nil {
-		return outFileStats{}, err
-	}
-
-	stats, readErr := outReadHead(file)
-
-	err = errors.Join(readErr, file.Close())
-	if err != nil {
-		return outFileStats{}, err
-	}
-
-	return stats, nil
 }
 
 // outHeadFS reads the leading bytes of a file in an [fs.FS]; see [outReadHead].

@@ -76,7 +76,7 @@ type PathMap struct {
 	staging     string                             // staging directory (tool-side)
 	hostWorkdir string                             // host-side workdir
 	hostStaging string                             // host-side staging
-	resolver    OutputResolver                     // nil means local filesystem
+	resolver    OutputResolver                     // reads every source; never nil
 	inplace     bool                               // InplaceUpdateRequirement active
 	contained   bool                               // running in a container
 	absolute    bool                               // allow absolute entry targets
@@ -94,7 +94,7 @@ func NewPathMap(workdir, staging string) *PathMap {
 		staging:     staging,
 		hostWorkdir: workdir,
 		hostStaging: staging,
-		resolver:    localOutputResolver{},
+		resolver:    DenyResolver(),
 		inplace:     false,
 		contained:   false,
 		absolute:    false,
@@ -119,10 +119,10 @@ func (m *PathMap) DisableBindMounts() {
 	m.noBindMount = true
 }
 
-// SetResolver configures the OutputResolver used by resolveSource to locate
-// files that live in remote storage (e.g. S3) rather than the local filesystem.
+// SetResolver configures the OutputResolver every staged source is read through. Without one (or with
+// nil) every read fails with [ErrFileAccessDenied]; [LocalResolver] reads the local file system.
 func (m *PathMap) SetResolver(r OutputResolver) {
-	m.resolver = r
+	m.resolver = filesOf(r)
 }
 
 // Plan returns the ordered placements. The slice must not be modified.

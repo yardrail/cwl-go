@@ -50,16 +50,14 @@ func writeExpressionLiterals(
 		return nil, err
 	}
 
-	outdir, err := ensureDir(call.OutDir, expressionOutPrefix)
+	outdir, outFS, err := localOutputDir(call.OutDir, expressionOutPrefix)
 	if err != nil {
 		return nil, err
 	}
 
 	mapper := NewPathMap(outdir, outdir)
 
-	if call.OutputResolver != nil {
-		mapper.SetResolver(call.OutputResolver)
-	}
+	mapper.SetResolver(call.OutputResolver)
 
 	for _, root := range roots {
 		NormalizeValuePaths(root)
@@ -69,8 +67,6 @@ func writeExpressionLiterals(
 			return nil, err
 		}
 	}
-
-	outFS := NewLocalDirFS(outdir)
 
 	err = mapper.Apply(outFS, outFS)
 	if err != nil {

@@ -25,14 +25,12 @@ var ErrOutputJSON = errors.New("cwl.output.json is not a usable output object")
 func LoadOutputJSON(
 	tool *cwlcore.CommandLineTool, outdir string, outfs WriteFS, inputs map[string]any, opts ...OutputJSONOption,
 ) (map[string]any, error) {
-	settings := outputJSONSettings{revmap: nil, checksums: outComputeChecksums}
+	settings := outputJSONSettings{revmap: nil, checksums: outComputeChecksums, files: nil}
 	for _, opt := range opts {
 		opt.applyOutputJSON(&settings)
 	}
 
-	if outfs == nil {
-		outfs = NewLocalDirFS(filepath.Clean(outdir))
-	}
+	outfs = outdirFS(outfs, filepath.Clean(outdir))
 
 	data, err := fs.ReadFile(outfs, OutputJSONFile)
 	if err != nil {
@@ -48,9 +46,10 @@ func LoadOutputJSON(
 		revmapObject(object, settings.revmap)
 	}
 
-	return bindOutputJSON(
-		newOutputCollector(tool, outdir, outfs, inputs, withChecksums(settings.checksums)), object,
-	)
+	collector := newOutputCollector(tool, outdir, outfs, inputs, withChecksums(settings.checksums))
+	collector.setFiles(settings.files)
+
+	return bindOutputJSON(collector, object)
 }
 
 // OutputJSONOption adjusts [LoadOutputJSON] behavior. [WithHostPaths] and [WithNoComputeChecksum]
@@ -63,6 +62,7 @@ type OutputJSONOption interface {
 type outputJSONSettings struct {
 	revmap    func(string) string
 	checksums outChecksums
+	files     OutputResolver
 }
 
 // hostPaths is the [OutputJSONOption] [WithHostPaths] returns.

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -107,6 +106,19 @@ func newInvocation(call *StepCall) (*invocation, error) {
 	return newHostInvocation(call, tool)
 }
 
+// workDirs are a tool's output and temporary directories.
+type workDirs struct {
+	outdir string
+	tmpdir string
+}
+
+// localDirs is a host invocation with the local directories it runs in.
+type localDirs struct {
+	workDirs
+
+	inv Invocation
+}
+
 // newHostInvocation constructs a non-container invocation.
 func newHostInvocation(call *StepCall, tool *cwlcore.CommandLineTool) (*invocation, error) {
 	local, err := newLocalInvocation(call.OutDir, call.TmpDir)
@@ -115,8 +127,8 @@ func newHostInvocation(call *StepCall, tool *cwlcore.CommandLineTool) (*invocati
 	}
 
 	rt := call.RuntimeContext()
-	rt.Outdir = local.OutDir()
-	rt.Tmpdir = local.TmpDir()
+	rt.Outdir = local.outdir
+	rt.Tmpdir = local.tmpdir
 
 	return &invocation{
 		call:     call,
@@ -127,10 +139,10 @@ func newHostInvocation(call *StepCall, tool *cwlcore.CommandLineTool) (*invocati
 		docker:   nil,
 		box:      nil,
 		executor: call.ContainerExecutor,
-		inv:      local,
+		inv:      local.inv,
 		runtime:  rt,
-		outdir:   local.OutDir(),
-		tmpdir:   local.TmpDir(),
+		outdir:   local.outdir,
+		tmpdir:   local.tmpdir,
 		absolute: false,
 	}, nil
 }
@@ -141,15 +153,12 @@ func newContainedInvocation(
 	call *StepCall, tool *cwlcore.CommandLineTool,
 	docker *cwlcore.DockerRequirement, absolute bool,
 ) (*invocation, error) {
-	outdir, err := ensureDir(call.OutDir, "cwl-out-")
+	dirs, err := localWorkDirs(call.OutDir, call.TmpDir)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", describe(call), err)
 	}
 
-	tmpdir, err := ensureDir(call.TmpDir, "cwl-tmp-")
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", describe(call), err)
-	}
+	outdir, tmpdir := dirs.outdir, dirs.tmpdir
 
 	box := newContainer(docker, outdir, tmpdir, call.Containers)
 
@@ -303,19 +312,13 @@ func (i *invocation) acquireImage(ctx context.Context) error {
 func (i *invocation) newMapper() *PathMap {
 	if i.box == nil {
 		m := NewPathMap(i.outdir, i.tmpdir)
-
-		if i.call.OutputResolver != nil {
-			m.resolver = i.call.OutputResolver
-		}
+		m.SetResolver(i.call.OutputResolver)
 
 		return m
 	}
 
 	mapper := i.box.mapper()
-
-	if i.call.OutputResolver != nil {
-		mapper.resolver = i.call.OutputResolver
-	}
+	mapper.SetResolver(i.call.OutputResolver)
 
 	if i.absolute {
 		mapper.AllowAbsoluteTargets()
@@ -462,7 +465,7 @@ func (i *invocation) closeInvocation() error {
 	closeErr := i.inv.Close()
 
 	if i.box != nil && i.call.TmpDir == "" && i.tmpdir != "" {
-		closeErr = errors.Join(closeErr, os.RemoveAll(i.tmpdir))
+		closeErr = errors.Join(closeErr, removeLocalDir(i.tmpdir))
 	}
 
 	return closeErr
@@ -564,8 +567,8 @@ func (i *invocation) collect(exitCode int) (map[string]any, error) {
 
 	outfs := i.inv.OutFS()
 
-	jsonOpts := []OutputJSONOption{WithHostPaths(i.mapper.hostOutputPath)}
-	collectOpts := []CollectOption(nil)
+	jsonOpts := []OutputJSONOption{WithHostPaths(i.mapper.hostOutputPath), WithFiles(i.call.OutputResolver)}
+	collectOpts := []CollectOption{WithFiles(i.call.OutputResolver)}
 
 	if i.call.NoComputeChecksum {
 		jsonOpts = append(jsonOpts, WithNoComputeChecksum())

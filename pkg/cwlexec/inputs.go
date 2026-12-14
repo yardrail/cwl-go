@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
@@ -61,6 +60,9 @@ type sink struct {
 
 	// Checksums says whether a workflow output's Directory listings, filled in here, hash their Files.
 	Checksums outChecksums
+
+	// Files reads a workflow output's Directory listings; nil reads nothing.
+	Files OutputResolver
 }
 
 // value resolves the sink: reads sources, merges, applies pickValue.
@@ -87,7 +89,7 @@ func (s *sink) value(lookup sourceLookup) (any, error) {
 	}
 
 	if !s.StepInput {
-		outFillListingsLocal(picked, s.Checksums)
+		outFillListingsVia(picked, s.Files, s.Checksums)
 	}
 
 	return picked, s.checkType(picked)
@@ -230,6 +232,7 @@ func resolveInput(step *plannedStep, in *cwlcore.WorkflowStepInput, lookup sourc
 		Type:      cwlcore.TypeRef{},
 		StepInput: true,
 		Checksums: step.pending.checksums,
+		Files:     step.pending.resolver,
 	}
 
 	var value any
@@ -326,7 +329,8 @@ type pendingValues struct {
 	// listingDefault is the process-level LoadListingRequirement fallback.
 	listingDefault cwlcore.LoadListingEnum
 
-	// resolver resolves file paths from prior step outputs. Nil means local filesystem.
+	// resolver reads every File and Directory value: defaults, loadContents and listings. Nil reads
+	// nothing.
 	resolver OutputResolver
 
 	// checksums says whether Files in a loadListing listing are hashed.
@@ -454,6 +458,7 @@ func (p *pendingValues) materialize(ctx context.Context, node salad.Node, base, 
 		jobDir:  base,
 		docDir:  base,
 		listing: "",
+		files:   filesOf(p.resolver),
 	}
 	position := &joValueCtx{
 		typ:          p.types[name],
@@ -527,21 +532,9 @@ func loadDirectoryListing(
 		return dir, nil
 	}
 
-	var fsys WriteFS
-
-	if resolver != nil {
-		resolved, _, resolveErr := resolver.ResolveOutputFS(dir.Path())
-		if resolveErr != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrLoadListing, dir.Path(), resolveErr)
-		}
-
-		if wfs, ok := resolved.(WriteFS); ok {
-			fsys = wfs
-		} else {
-			fsys = NewLocalDirFS(dir.Path())
-		}
-	} else {
-		fsys = NewLocalDirFS(dir.Path())
+	fsys, err := filesOf(resolver).ResolveOutputDirFS(dir.Path())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrLoadListing, dir.Path(), err)
 	}
 
 	listed, err := outCollectDirectory(dir.Path(), mode, fsys, dir.Path(), sums)
@@ -562,27 +555,12 @@ func loadFileContents(file *cwlcore.File, resolver OutputResolver) (any, error) 
 		return file, nil
 	}
 
-	var (
-		stats outFileStats
-		err   error
-	)
-
-	if resolver != nil {
-		var (
-			fsys fs.FS
-			name string
-		)
-
-		fsys, name, err = resolver.ResolveOutputFS(file.Path())
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrLoadContents, file.Path(), err)
-		}
-
-		stats, err = outHeadFS(fsys, name)
-	} else {
-		stats, err = outHead(file.Path())
+	fsys, name, err := filesOf(resolver).ResolveOutputFS(file.Path())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrLoadContents, file.Path(), err)
 	}
 
+	stats, err := outHeadFS(fsys, name)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrLoadContents, file.Path(), err)
 	}

@@ -75,6 +75,9 @@ type decoder struct {
 	schema *salad.LoadedSchema
 	// declared is the cwlVersion the document declared before upgrade; extensions apply only to v1.2.
 	declared string
+	// vocab is the document's $namespaces and $schemas, recorded on every process decoded; empty for a
+	// node decoded outside a document.
+	vocab vocabulary
 }
 
 // specs returns the extensions whose hooks apply to this decode: the loader's, unless the document

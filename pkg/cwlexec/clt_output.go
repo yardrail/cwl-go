@@ -173,6 +173,7 @@ type outputCollector struct {
 	outroot   string                 // symlink-resolved outdir
 	exitCode  int                    // process exit code, for outputEval only
 	checksums outChecksums           // whether collected Files are hashed
+	files     OutputResolver         // reads outputs outside outdir, and resolves symlinks
 }
 
 // newOutputCollector builds the shared context for output collection.
@@ -210,16 +211,12 @@ func newOutputCollector(
 	rendered := outExpressionObject(inputs)
 	scope := cwlcore.NewScope(tool)
 
-	if outfs == nil {
-		outfs = NewLocalDirFS(dir)
-	}
-
 	collector := &outputCollector{
 		tool:   tool,
 		eval:   nil,
 		scope:  scope,
 		inputs: rendered,
-		roots:  outAllowedRoots(rendered, scope),
+		roots:  outAllowedRoots(rendered, scope, nil),
 		runtime: cwlcore.RuntimeContext{
 			Cores:      nil,
 			RAM:        nil,
@@ -230,10 +227,11 @@ func newOutputCollector(
 			Tmpdir:     "",
 		},
 		outdir:    dir,
-		outfs:     outfs,
-		outroot:   outResolvePath(dir),
+		outfs:     outdirFS(outfs, dir),
+		outroot:   dir,
 		exitCode:  0,
 		checksums: outComputeChecksums,
+		files:     DenyResolver(),
 	}
 
 	for _, opt := range opts {
@@ -430,4 +428,33 @@ func outSingleFileType(declared cwlcore.TypeRef) bool {
 	default:
 		return false
 	}
+}
+
+// FilesOption is the option [WithFiles] returns, accepted by both [CollectOutputs] and [LoadOutputJSON].
+type FilesOption struct {
+	files OutputResolver
+}
+
+// WithFiles sets the resolver output collection reads through for anything outside the output directory
+// (an output that names an input, say) and resolves symbolic links with ([SymlinkResolver]). Without it
+// such reads fail with [ErrFileAccessDenied] and paths are compared as written.
+func WithFiles(files OutputResolver) FilesOption {
+	return FilesOption{files: files}
+}
+
+// applyCollect sets the collector's resolver.
+func (o FilesOption) applyCollect(collector *outputCollector) {
+	collector.setFiles(o.files)
+}
+
+// applyOutputJSON sets the resolver cwl.output.json binding reads through.
+func (o FilesOption) applyOutputJSON(settings *outputJSONSettings) {
+	settings.files = o.files
+}
+
+// setFiles sets the resolver and re-derives what depends on it: the symlink-resolved roots.
+func (c *outputCollector) setFiles(files OutputResolver) {
+	c.files = filesOf(files)
+	c.roots = outAllowedRoots(c.inputs, c.scope, c.files)
+	c.outroot = resolveSymlinks(c.files, c.outdir)
 }

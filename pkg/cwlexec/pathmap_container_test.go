@@ -20,7 +20,7 @@ const (
 // pmcMap returns a container mapper over the two notional host directories and the two the tool
 // sees.
 func pmcMap() *PathMap {
-	return NewContainerPathMap(pmWork, pmStage, pmcToolWork, pmcToolStage)
+	return localContainerPathMap(pmWork, pmStage)
 }
 
 func TestContainerPathMapPlansToolTargetsAndHostPaths(t *testing.T) {
@@ -189,7 +189,7 @@ func TestContainerPathMapWritesOnTheHost(t *testing.T) {
 	stage := filepath.Join(base, "stg")
 	source := outWriteFile(t, base, execSourceName, execGreeting)
 
-	mapper := NewContainerPathMap(work, stage, pmcToolWork, pmcToolStage)
+	mapper := localContainerPathMap(work, stage)
 
 	err := mapper.Stage(pmHostFile(source), pmName, false)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestContainerPathMapRelinksAfterTheMountIsGone(t *testing.T) {
 	stage := filepath.Join(base, "stg")
 	source := outWriteFile(t, base, execSourceName, execGreeting)
 
-	mapper := NewContainerPathMap(work, stage, pmcToolWork, pmcToolStage)
+	mapper := localContainerPathMap(work, stage)
 
 	err := mapper.Stage(pmHostFile(source), pmName, false)
 	if err != nil {
@@ -369,7 +369,7 @@ func TestPathMapRelinkReportsWhereItFailed(t *testing.T) {
 	stage := filepath.Join(base, "stg")
 	source := outWriteFile(t, base, execSourceName, execGreeting)
 
-	mapper := NewContainerPathMap(work, stage, pmcToolWork, pmcToolStage)
+	mapper := localContainerPathMap(work, stage)
 
 	err := mapper.Stage(pmHostFile(source), pmName, false)
 	if err != nil {
@@ -404,7 +404,7 @@ func TestPathMapRelinkIsAHostNoop(t *testing.T) {
 	stage := filepath.Join(base, "stg")
 	source := outWriteFile(t, base, execSourceName, execGreeting)
 
-	mapper := NewPathMap(work, stage)
+	mapper := localPathMap(work, stage)
 
 	err := mapper.Stage(pmHostFile(source), pmName, false)
 	if err != nil {

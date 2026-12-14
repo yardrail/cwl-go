@@ -567,7 +567,7 @@ func TestLoadFileContentsReadsOnlyTheHead(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			loaded, err := loadFileContents(cwlcore.NewFileAtPath(local), nil)
+			loaded, err := loadFileContents(cwlcore.NewFileAtPath(local), LocalResolver())
 			skipRequireContents(t, loaded, err, testCase.data, testCase.wantErr)
 		})
 	}

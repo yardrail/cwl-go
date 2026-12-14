@@ -77,6 +77,7 @@ func planLoop(ctx context.Context, planned *plannedStep, loop *cwlcore.StepLoop)
 				Type:      cwlcore.TypeRef{},
 				StepInput: true,
 				Checksums: planned.pending.checksums,
+				Files:     planned.pending.resolver,
 			},
 		}
 

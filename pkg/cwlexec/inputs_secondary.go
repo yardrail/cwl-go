@@ -47,7 +47,7 @@ func checkStepSecondaryFiles(
 	}
 
 	check := &stepSecondaryPass{
-		rules: &joSecondaryPass{eval: eval, inputs: outExpressionObject(object)},
+		rules: &joSecondaryPass{eval: eval, inputs: outExpressionObject(object), files: DenyResolver()},
 	}
 
 	for index := range decls {

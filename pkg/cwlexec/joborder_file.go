@@ -2,9 +2,9 @@ package cwlexec
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 
@@ -71,7 +71,7 @@ func (l *joLoader) normalizeFile(ctx context.Context, m *salad.MapNode, v *joVal
 		return nil, err
 	}
 
-	measured := joMeasure(file, m, v)
+	measured := l.measure(file, m, v)
 	if measured != nil {
 		return nil, measured
 	}
@@ -130,17 +130,22 @@ func (l *joLoader) fileShell(m *salad.MapNode, v *joValueCtx) (*cwlcore.File, *s
 	return file, nil
 }
 
-// joMeasure fills in a File's size, checksum, and optionally contents from disk.
-func joMeasure(file *cwlcore.File, m *salad.MapNode, v *joValueCtx) *salad.Error {
+// measure fills in a File's size, checksum, and optionally contents, read through the loader's files.
+func (l *joLoader) measure(file *cwlcore.File, m *salad.MapNode, v *joValueCtx) *salad.Error {
 	if file.Path() == "" {
 		outMeasureLiteral(file)
 
 		return nil
 	}
 
-	stats, err := outDigest(file.Path())
+	fsys, name, err := l.files.ResolveOutputFS(file.Path())
 	if err != nil {
-		return salad.Errorf(m.Loc(), "%s: cannot read file: %v", v.path, err)
+		return salad.Wrapf(m.Loc(), err, "%s: cannot read file: %v", v.path, err)
+	}
+
+	stats, err := outDigestFS(fsys, name)
+	if err != nil {
+		return salad.Wrapf(m.Loc(), err, "%s: cannot read file: %v", v.path, err)
 	}
 
 	file.Size = cwlcore.NewOptInt(stats.size)
@@ -233,29 +238,29 @@ func (l *joLoader) directoryListing(
 		return nil, salad.Errorf(m.Loc(), "%s: a Directory must supply location, path, or listing", v.path)
 	}
 
-	info, missing := joStatDirectory(ref.local, m, v)
+	dirFS, missing := l.directoryFS(ref.local, m, v)
 	if missing != nil {
 		return nil, missing
 	}
 
-	if supplied || info == nil {
+	if supplied || dirFS == nil {
 		return listing, nil
 	}
 
-	return joReadListing(ref.local, v.listing, m, v)
+	return joReadListing(ref.local, dirFS, v.listing, m, v)
 }
 
 // joReadListing reads a Directory's listing from disk at the depth loadListing requests.
 func joReadListing(
-	local string, mode cwlcore.LoadListingEnum, m *salad.MapNode, v *joValueCtx,
+	local string, dirFS fs.FS, mode cwlcore.LoadListingEnum, m *salad.MapNode, v *joValueCtx,
 ) ([]cwlcore.FileOrDirectory, *salad.Error) {
 	if mode == "" || mode == cwlcore.LoadListingNone {
 		return nil, nil
 	}
 
-	dir, err := outCollectDirectory(local, mode, NewLocalDirFS(local), local, outComputeChecksums)
+	dir, err := outCollectDirectory(local, mode, dirFS, local, outComputeChecksums)
 	if err != nil {
-		return nil, salad.Errorf(m.Loc(), "%s: reading the directory listing: %v", v.path, err)
+		return nil, salad.Wrapf(m.Loc(), err, "%s: reading the directory listing: %v", v.path, err)
 	}
 
 	return dir.Listing, nil
@@ -358,22 +363,23 @@ func joUnwrapFileIRI(ref string) string {
 	return parsed.Path
 }
 
-// joStatDirectory stats local and returns nil FileInfo if local is empty or non-local.
-func joStatDirectory(local string, m *salad.MapNode, v *joValueCtx) (fs.FileInfo, *salad.Error) {
+// directoryFS resolves the directory at local through the loader's files, returning nil if local is
+// empty or non-local.
+func (l *joLoader) directoryFS(local string, m *salad.MapNode, v *joValueCtx) (fs.FS, *salad.Error) {
 	if local == "" {
 		return nil, nil
 	}
 
-	info, err := os.Stat(local)
-	if err != nil {
-		return nil, salad.Errorf(m.Loc(), "%s: %v", v.path, err)
-	}
-
-	if !info.IsDir() {
+	dirFS, err := l.files.ResolveOutputDirFS(local)
+	if errors.Is(err, ErrNotDirectory) {
 		return nil, salad.Errorf(m.Loc(), "%s: %s is not a directory", v.path, local)
 	}
 
-	return info, nil
+	if err != nil {
+		return nil, salad.Wrapf(m.Loc(), err, "%s: %v", v.path, err)
+	}
+
+	return dirFS, nil
 }
 
 // joCanceled reports ctx's cancelation as an error located at the value being normalised.

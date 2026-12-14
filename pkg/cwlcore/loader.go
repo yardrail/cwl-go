@@ -387,7 +387,14 @@ func (l *Loader) resolve(parsed salad.Node, baseURI string) (*Document, error) {
 // decoder starts one decode run with the loader's extensions, for a document that declared the given
 // version. It is the only way to build a decoder.
 func (l *Loader) decoder(schema *salad.LoadedSchema, declared string) *decoder {
-	return &decoder{errs: make([]*salad.Error, 0), causes: nil, loader: l, schema: schema, declared: declared}
+	return &decoder{
+		errs:     make([]*salad.Error, 0),
+		causes:   nil,
+		loader:   l,
+		schema:   schema,
+		declared: declared,
+		vocab:    vocabulary{namespaces: nil, schemas: nil},
+	}
 }
 
 // builtinBases memoizes, process-wide, the CWL v1.2 schema merged with each set of built-in extensions,

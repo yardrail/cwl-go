@@ -106,7 +106,7 @@ func newPlan(ctx context.Context, process cwlcore.Process, cfg *Config) (*plan, 
 		return nil, err
 	}
 
-	err = built.addWorkflowOutputs(sc, cfg.checksums())
+	err = built.addWorkflowOutputs(sc, cfg.checksums(), cfg.OutputResolver)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +173,7 @@ func bareProcessPlan(ctx context.Context, process cwlcore.Process, cfg *Config) 
 				Type:      cwlcore.TypeRef{},
 				StepInput: false,
 				Checksums: cfg.checksums(),
+				Files:     cfg.OutputResolver,
 			},
 		)
 	}
@@ -217,7 +218,7 @@ func (p *plan) addSteps(ctx context.Context, sc cwlcore.StepContainer, cfg *Conf
 }
 
 // addWorkflowOutputs records the wiring of the workflow's output parameters.
-func (p *plan) addWorkflowOutputs(sc cwlcore.StepContainer, sums outChecksums) error {
+func (p *plan) addWorkflowOutputs(sc cwlcore.StepContainer, sums outChecksums, files OutputResolver) error {
 	outputs := sc.WorkflowOutputs()
 	for index := range outputs {
 		param := &outputs[index]
@@ -240,6 +241,7 @@ func (p *plan) addWorkflowOutputs(sc cwlcore.StepContainer, sums outChecksums) e
 			Type:      param.Type,
 			StepInput: false,
 			Checksums: sums,
+			Files:     files,
 		})
 	}
 

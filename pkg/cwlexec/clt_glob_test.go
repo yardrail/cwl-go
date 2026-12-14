@@ -135,7 +135,7 @@ func TestFillListingsCompletesADirectoryNothingRead(t *testing.T) {
 	tool := outTestTool(outTestParam("#tool/d", outTypeDirectory, outListingBinding(outNameTree, "")))
 	value := outWantDirectory(t, outCollect(t, tool, dir, 0))
 
-	outFillListingsLocal(value, outComputeChecksums)
+	outFillListingsVia(value, LocalResolver(), outComputeChecksums)
 
 	assertDeepEqual(t, "listing", outEntryNames(t, value.Listing), []string{outNameA, outNameSub})
 
@@ -163,7 +163,7 @@ func TestCollectOutputsShallowListing(t *testing.T) {
 
 	// The publication pass then descends into what it left: a listing already set is kept and
 	// completed, never replaced.
-	outFillListingsLocal(value, outComputeChecksums)
+	outFillListingsVia(value, LocalResolver(), outComputeChecksums)
 	assertDeepEqual(t, "listing", outEntryNames(t, value.Listing), []string{outNameA, outNameSub})
 	assertDeepEqual(t, "sub listing", outEntryNames(t, sub.Listing), []string{outNameB, outNameDeeper})
 
@@ -267,7 +267,7 @@ func TestDeepListingStopsAtASymlinkLoop(t *testing.T) {
 	// The publication pass reads the link once, because it starts a fresh walk there and the loop
 	// has not been seen yet on that branch. What it must not do is keep going: the copy of the
 	// link one level down closes the cycle, and its listing stays unread.
-	outFillListingsLocal(value, outComputeChecksums)
+	outFillListingsVia(value, LocalResolver(), outComputeChecksums)
 	assertDeepEqual(t, "loop listing", outEntryNames(t, loop.Listing), []string{outNameA, "loop"})
 
 	if inner := outSubdirectory(t, loop.Listing, "loop"); inner.Listing != nil {
@@ -638,7 +638,7 @@ func TestAllowedRootsFromAnInputObject(t *testing.T) {
 	})
 
 	// Neither root exists, so neither resolves to anything else and the two forms collapse.
-	assertDeepEqual(t, "roots", outAllowedRoots(inputs, nil), []string{"/in/reads/a.bam", "/in/tree"})
+	assertDeepEqual(t, "roots", outAllowedRoots(inputs, nil, LocalResolver()), []string{"/in/reads/a.bam", "/in/tree"})
 }
 
 func TestAllowedRootsFromAnInitialWorkDirListing(t *testing.T) {
@@ -662,7 +662,7 @@ func TestAllowedRootsFromAnInitialWorkDirListing(t *testing.T) {
 			cwlcore.NewInitialWorkDirNull(),
 		}))
 
-	assertDeepEqual(t, "roots", outAllowedRoots(nil, cwlcore.NewScope(tool)),
+	assertDeepEqual(t, "roots", outAllowedRoots(nil, cwlcore.NewScope(tool), LocalResolver()),
 		[]string{"/src/a.txt", "/src/nested", "/src/tree"})
 }
 
@@ -673,7 +673,7 @@ func TestAllowedRootsIgnoreAnExpressionListing(t *testing.T) {
 	// here to find out would run the document's expressions a second time.
 	tool := outStagingTool(cwlcore.NewInitialWorkDirListingExpression("$(inputs.f)"))
 
-	assertDeepEqual(t, "roots", outAllowedRoots(nil, cwlcore.NewScope(tool)), make([]string, 0))
+	assertDeepEqual(t, "roots", outAllowedRoots(nil, cwlcore.NewScope(tool), LocalResolver()), make([]string, 0))
 }
 
 func TestGlobbedInitialWorkDirEntryIsRetrieved(t *testing.T) {
@@ -758,7 +758,7 @@ func TestCollectOutputsCompletesADirectoryInsideAnExpressionResult(t *testing.T)
 		t.Fatalf("found = %#v, want a *cwlcore.Directory", report["found"])
 	}
 
-	outFillListingsLocal(outputs["report"], outComputeChecksums)
+	outFillListingsVia(outputs["report"], LocalResolver(), outComputeChecksums)
 	assertDeepEqual(t, "listing", outEntryNames(t, found.Listing), []string{outNameA, outNameSub})
 }
 
@@ -781,7 +781,7 @@ func TestFillListingsLeavesAnUnreadableDirectoryUncompleted(t *testing.T) {
 	}
 
 	value := outWantDirectory(t, outputs)
-	outFillListingsLocal(value, outComputeChecksums)
+	outFillListingsVia(value, LocalResolver(), outComputeChecksums)
 
 	// An expression may name a directory that is not there — one a later stage will create, say.
 	// Completing the value is a courtesy, so failing to is not a reason to refuse the output.
@@ -805,7 +805,7 @@ func TestFillListingsLeavesADirectoryItCannotWalkUncompleted(t *testing.T) {
 	tool := outTestTool(outTestParam("#tool/d", outTypeDirectory, outGlobBinding(outNameTree)))
 	value := outWantDirectory(t, outCollect(t, tool, dir, 0))
 
-	outFillListingsLocal(value, outComputeChecksums)
+	outFillListingsVia(value, LocalResolver(), outComputeChecksums)
 
 	// The walk cannot measure an entry that leads nowhere. A loadListing that asked for the
 	// listing reports that; the completion pass, which nobody asked for, does not.

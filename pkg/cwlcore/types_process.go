@@ -28,6 +28,13 @@ type ProcessBase struct {
 	Requirements []ProcessRequirement
 	Hints        []Hint
 	Intent       []string
+	// Namespaces are the $namespaces of the document the process was decoded from, prefix to IRI, so that
+	// prefixed names (such as File formats in a job order) resolve without reading the document again.
+	// Nil for a process decoded outside a document or built in code.
+	Namespaces map[string]string
+	// Schemas are the $schemas (ontology references) of the document the process was decoded from, as
+	// written. They are recorded, never fetched.
+	Schemas []string
 
 	// loader decoded the process; nil for one built in code.
 	loader *Loader

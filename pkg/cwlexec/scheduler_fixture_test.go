@@ -316,7 +316,7 @@ func constOutputs(outputs map[string]any) func(context.Context, *StepCall) (Resu
 func mustRunner(t *testing.T, spec *wfSpec, registry *Registry, cfg *Config) *Runner {
 	t.Helper()
 
-	runner, err := NewRunner(t.Context(), buildWorkflow(spec), registry, cfg)
+	runner, err := NewRunner(t.Context(), buildWorkflow(spec), registry, localFiles(cfg))
 	if err != nil {
 		t.Fatalf("NewRunner: unexpected error: %v", err)
 	}

@@ -2,6 +2,7 @@ package cwlexec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -15,12 +16,15 @@ import (
 // Patterns may reference `self` and `inputs`, which aren't available until all inputs are loaded.
 
 // joDiscoverSecondaryFiles applies secondaryFiles patterns to the completed input object in place.
-func joDiscoverSecondaryFiles(ctx context.Context, inputs map[string]any, p cwlcore.Process) *salad.Error {
+func joDiscoverSecondaryFiles(
+	ctx context.Context, inputs map[string]any, p cwlcore.Process, files OutputResolver,
+) *salad.Error {
 	scope := cwlcore.NewScope(p)
 
 	pass := &joSecondaryPass{
 		eval:   EvaluatorFor(scope),
 		inputs: outExpressionObject(inputs),
+		files:  filesOf(files),
 	}
 
 	decls := joDeclaredInputs(p)
@@ -43,6 +47,8 @@ func joDiscoverSecondaryFiles(ctx context.Context, inputs map[string]any, p cwlc
 type joSecondaryPass struct {
 	eval   *cwlcore.Evaluator
 	inputs map[string]any
+	// files reads the candidates; a denied read is an error, never an absent file.
+	files OutputResolver
 }
 
 // value applies secondaryFiles patterns to one value, descending into arrays and records.
@@ -279,8 +285,12 @@ func (s *joSecondaryPass) appendCandidate(
 		return found, nil
 	}
 
-	info, present := outStat(ref.local)
-	if !present {
+	info, statErr := statPath(s.files, ref.local)
+	if errors.Is(statErr, ErrFileAccessDenied) {
+		return nil, salad.Wrapf(joNodeLoc(primary.Node), statErr, "%s: %v", path, statErr)
+	}
+
+	if statErr != nil {
 		if policy == outSecondaryRequired {
 			return nil, salad.Errorf(joNodeLoc(primary.Node),
 				"%s: %v: %s", path, ErrSecondaryMissing, ref.name)
@@ -293,9 +303,9 @@ func (s *joSecondaryPass) appendCandidate(
 		return append(found, joRenamed(outNewDirectory(ref.local), ref.name)), nil
 	}
 
-	file, readErr := outMeasureFile(ref.local)
+	file, readErr := outMeasureFile(ref.local, s.files)
 	if readErr != nil {
-		return nil, salad.Errorf(joNodeLoc(primary.Node), "%s: %v", path, readErr)
+		return nil, salad.Wrapf(joNodeLoc(primary.Node), readErr, "%s: %v", path, readErr)
 	}
 
 	return append(found, joRenamed(file, ref.name)), nil

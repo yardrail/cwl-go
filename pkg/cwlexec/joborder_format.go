@@ -2,8 +2,6 @@ package cwlexec
 
 import (
 	"maps"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
@@ -27,31 +25,14 @@ type joVocabulary struct {
 	hasOntology bool
 }
 
-// joReadVocabulary collects $namespaces/$schemas from the process and job documents. Job wins on conflict.
+// joReadVocabulary collects $namespaces/$schemas from the process, as recorded when its document was
+// loaded, and from the job document. Job wins on conflict. Nothing is read from disk.
 func joReadVocabulary(p cwlcore.Process, job salad.Node) joVocabulary {
-	vocab := joFileVocabulary(joProcessFile(p))
+	base := p.Base()
+	vocab := joVocabulary{namespaces: maps.Clone(base.Namespaces), hasOntology: len(base.Schemas) > 0}
 	vocab.merge(joNodeVocabulary(job))
 
 	return vocab
-}
-
-// joFileVocabulary reads $namespaces/$schemas directives from the document at path.
-func joFileVocabulary(path string) joVocabulary {
-	if path == "" {
-		return joVocabulary{namespaces: nil, hasOntology: false}
-	}
-
-	src, err := os.ReadFile(filepath.Clean(path))
-	if err != nil {
-		return joVocabulary{namespaces: nil, hasOntology: false}
-	}
-
-	root, err := salad.Parse(path, src)
-	if err != nil {
-		return joVocabulary{namespaces: nil, hasOntology: false}
-	}
-
-	return joNodeVocabulary(root)
 }
 
 // joNodeVocabulary reads the directives from a document's root mapping.

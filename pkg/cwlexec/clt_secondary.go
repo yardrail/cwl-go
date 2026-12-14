@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -170,16 +169,6 @@ func (c *outputCollector) appendSecondary(
 	}
 
 	return append(found, value), nil
-}
-
-// outStat returns file info and existence for the given path.
-func outStat(local string) (fs.FileInfo, bool) {
-	info, err := os.Stat(local)
-	if err != nil {
-		return nil, false
-	}
-
-	return info, true
 }
 
 // secondaryPath resolves a candidate to a local filesystem path.

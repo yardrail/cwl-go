@@ -6,9 +6,9 @@ import (
 	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
-// Fetch reads the raw bytes of the document at ref and returns the normalized URL.
-func Fetch(ref string) (_ []byte, _ string, _ error) {
-	fetcher := salad.NewDefaultFetcher()
+// Fetch reads the raw bytes of the document at ref through fetcher (the one the command's loader reads
+// through) and returns the normalized URL.
+func Fetch(fetcher salad.Fetcher, ref string) (_ []byte, _ string, _ error) {
 	document, _, _ := strings.Cut(ref, "#")
 
 	url, err := fetcher.Normalize("", document)

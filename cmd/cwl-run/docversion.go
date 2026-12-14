@@ -32,9 +32,9 @@ func unsupportedVersion(where string, err error) error {
 	return fmt.Errorf("%w: %s: %w", cwlexec.ErrUnsupportedFeature, where, err)
 }
 
-// declaredVersion reads the cwlVersion from the raw parse, or "" if absent.
-func declaredVersion(ref string) string {
-	src, url, err := cwlcli.Fetch(ref)
+// declaredVersion reads the cwlVersion from the raw parse, through fetcher, or "" if absent.
+func declaredVersion(fetcher salad.Fetcher, ref string) string {
+	src, url, err := cwlcli.Fetch(fetcher, ref)
 	if err != nil {
 		return ""
 	}

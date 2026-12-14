@@ -8,6 +8,7 @@ import (
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
 	"github.com/yardrail/cwl-go/pkg/cwlexec"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 func TestDeclaredVersionReadsTheDocumentWithoutValidatingIt(t *testing.T) {
@@ -32,7 +33,7 @@ func TestDeclaredVersionReadsTheDocumentWithoutValidatingIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := declaredVersion(fixture(tc.file)); got != tc.want {
+			if got := declaredVersion(salad.NewDefaultFetcher(), fixture(tc.file)); got != tc.want {
 				t.Errorf("declaredVersion(%s) = %q, want %q", tc.file, got, tc.want)
 			}
 		})
@@ -42,7 +43,10 @@ func TestDeclaredVersionReadsTheDocumentWithoutValidatingIt(t *testing.T) {
 func TestDeclaredVersionIgnoresAFragment(t *testing.T) {
 	t.Parallel()
 
-	if got := declaredVersion(fixture(expressionTool) + "#main"); got != cwlcore.CWLVersionV12 {
+	if got := declaredVersion(
+		salad.NewDefaultFetcher(),
+		fixture(expressionTool)+"#main",
+	); got != cwlcore.CWLVersionV12 {
 		t.Errorf("declaredVersion with a fragment = %q, want %q", got, cwlcore.CWLVersionV12)
 	}
 }

@@ -74,7 +74,7 @@ func validateOne(
 func reportValid(stdout io.Writer, ref string, process cwlcore.Process) {
 	fmt.Fprintf(stdout, "%s: valid %s\n", ref, process.Class())
 
-	declared := declaredVersion(ref)
+	declared := declaredVersion(process.Loader().Fetcher(), ref)
 	if declared == "" || declared == cwlcore.CWLVersionV12 {
 		return
 	}
@@ -83,9 +83,9 @@ func reportValid(stdout io.Writer, ref string, process cwlcore.Process) {
 	fmt.Fprintf(stdout, "%supgraded to : %s  OK\n", reportIndent, cwlcore.CWLVersionV12)
 }
 
-// declaredVersion reads the cwlVersion from the raw parse, or "" if absent.
-func declaredVersion(ref string) string {
-	src, url, err := cwlcli.Fetch(ref)
+// declaredVersion reads the cwlVersion from the raw parse, through fetcher, or "" if absent.
+func declaredVersion(fetcher salad.Fetcher, ref string) string {
+	src, url, err := cwlcli.Fetch(fetcher, ref)
 	if err != nil {
 		return ""
 	}

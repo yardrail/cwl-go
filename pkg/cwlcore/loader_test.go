@@ -22,6 +22,13 @@ func testLoader(t *testing.T, opts ...LoaderOption) *Loader {
 	return l
 }
 
+// fileLoader is [testLoader] reading file:// and http(s):// through the built-in fetcher.
+func fileLoader(t *testing.T, opts ...LoaderOption) *Loader {
+	t.Helper()
+
+	return testLoader(t, append([]LoaderOption{WithFetcher(salad.NewDefaultFetcher())}, opts...)...)
+}
+
 // loadExtensionSchemaSource writes src as an extension schema and loads it with salad.LoadExtensionSchema.
 func loadExtensionSchemaSource(t *testing.T, src string) *salad.LoadedSchema {
 	t.Helper()
@@ -344,7 +351,7 @@ steps:
 `)
 
 	for _, strict := range []bool{false, true} {
-		_, err := testLoader(t, Strict(strict)).LoadFile(t.Context(), filepath.Join(dir, "parent.cwl"))
+		_, err := fileLoader(t, Strict(strict)).LoadFile(t.Context(), filepath.Join(dir, "parent.cwl"))
 		if strict != (err != nil) {
 			t.Errorf("Strict(%t): LoadFile = %v, want refused = %t", strict, err, strict)
 		}
@@ -552,7 +559,7 @@ steps: []
 func TestHostSchemasApplyToV12Only(t *testing.T) {
 	t.Parallel()
 
-	l := testLoader(t, WithExtensions(SchemaExtension(loadExtensionSchemaSource(t, hostWorkflowSchema))))
+	l := fileLoader(t, WithExtensions(SchemaExtension(loadExtensionSchemaSource(t, hostWorkflowSchema))))
 
 	for _, version := range []string{CWLVersionV10, CWLVersionV11} {
 		t.Run(version, func(t *testing.T) {
@@ -612,7 +619,7 @@ steps:
 	// class names the record, so a Workflow-shaped document with a host class validates as a Workflow. No
 	// host schema or hook applies to it: it decodes as a RawProcess, never an ExtensionWorkflow.
 	for _, strict := range []bool{false, true} {
-		process, loadErr := testLoader(t, WithExtensions(l.Extensions()...), Strict(strict)).
+		process, loadErr := fileLoader(t, WithExtensions(l.Extensions()...), Strict(strict)).
 			Load(t.Context(), hostWorkflowDoc(version), "file:///ext.cwl")
 		if _, raw := process.(*RawProcess); loadErr != nil || !raw {
 			t.Errorf("%s document using the host class (strict %t) = %T, %v; want a *RawProcess",
@@ -656,7 +663,7 @@ outputs: []
 func TestLoaderDecodeNodeKnowsHostClasses(t *testing.T) {
 	t.Parallel()
 
-	l := testLoader(t, WithExtensions(SchemaExtension(loadExtensionSchemaSource(t, hostWorkflowSchema))))
+	l := fileLoader(t, WithExtensions(SchemaExtension(loadExtensionSchemaSource(t, hostWorkflowSchema))))
 
 	doc, err := l.LoadDocument(t.Context(), hostWorkflowDoc(CWLVersionV12), "file:///ext.cwl")
 	if err != nil {

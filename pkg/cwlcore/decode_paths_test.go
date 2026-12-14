@@ -168,7 +168,7 @@ func TestEveryPathHonorsTheLoader(t *testing.T) {
 	host := loadExtensionSchema(t)
 
 	for _, loader := range pathLoaders {
-		l := testLoader(t, WithExtensions(loader.exts(host)...), Strict(true))
+		l := fileLoader(t, WithExtensions(loader.exts(host)...), Strict(true))
 
 		for _, path := range decodePaths {
 			t.Run(loader.name+"/"+path.name+"/loop", func(t *testing.T) {

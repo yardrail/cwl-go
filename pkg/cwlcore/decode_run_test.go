@@ -30,7 +30,7 @@ func runsPath(name string) string {
 func loadRuns(t *testing.T, name string) *Workflow {
 	t.Helper()
 
-	process, err := testLoader(t).LoadFile(t.Context(), runsPath(name))
+	process, err := fileLoader(t).LoadFile(t.Context(), runsPath(name))
 	if err != nil {
 		t.Fatalf("LoadFile(%s): %v", name, err)
 	}
@@ -171,7 +171,7 @@ func TestLoadFollowsRunReferencesFromAnyWorkingDirectory(t *testing.T) {
 		t.Fatalf("resolving the fixture path: %v", err)
 	}
 
-	process, err := testLoader(t).LoadFile(t.Context(), absolute)
+	process, err := fileLoader(t).LoadFile(t.Context(), absolute)
 	if err != nil {
 		t.Fatalf("LoadFile(%s): %v", absolute, err)
 	}
@@ -254,7 +254,7 @@ func TestLoadLinksSiblingsWhenTheGraphIsAddressedByFragment(t *testing.T) {
 
 			uri := runsPath(tc.fixture) + tc.fragment
 
-			process, err := testLoader(t).LoadFile(t.Context(), uri)
+			process, err := fileLoader(t).LoadFile(t.Context(), uri)
 			if err != nil {
 				t.Fatalf("LoadFile(%s): %v", uri, err)
 			}
@@ -412,7 +412,7 @@ func TestLoadRejectsRunCycles(t *testing.T) {
 func assertRunCycle(t *testing.T, fixture string, steps []string) {
 	t.Helper()
 
-	_, err := testLoader(t).LoadFile(t.Context(), runsPath(fixture))
+	_, err := fileLoader(t).LoadFile(t.Context(), runsPath(fixture))
 	if err == nil {
 		t.Fatal("LoadFile accepted a workflow that runs itself, want an error")
 	}
@@ -467,7 +467,7 @@ func TestLoadReportsAnUnresolvableRunReference(t *testing.T) {
 func assertUnresolvableRun(t *testing.T, fixture string, mentions []string) {
 	t.Helper()
 
-	_, err := testLoader(t).LoadFile(t.Context(), runsPath(fixture))
+	_, err := fileLoader(t).LoadFile(t.Context(), runsPath(fixture))
 	if err == nil {
 		t.Fatal("LoadFile accepted an unresolvable run reference, want an error")
 	}
@@ -523,7 +523,7 @@ func TestStepErrorWrapsAPlainError(t *testing.T) {
 func TestRunTargetOfDefaultsToTheWritingDocument(t *testing.T) {
 	t.Parallel()
 
-	target, err := runTargetOf("file:///a.cwl", "#")
+	target, err := runTargetOf(salad.NewDefaultFetcher(), "file:///a.cwl", "#")
 	if err != nil {
 		t.Fatalf("runTargetOf: %v", err)
 	}
@@ -543,7 +543,7 @@ func TestRunTargetOfDefaultsToTheWritingDocument(t *testing.T) {
 func TestRunTargetOfPropagatesANormalizeError(t *testing.T) {
 	t.Parallel()
 
-	_, err := runTargetOf("", "#")
+	_, err := runTargetOf(salad.NewDefaultFetcher(), "", "#")
 	if err == nil {
 		t.Fatal(`runTargetOf("", "#") succeeded, want an error`)
 	}
@@ -573,7 +573,7 @@ func TestLinkStepSkipsAStepWithNoRunReference(t *testing.T) {
 func TestLoadTargetPropagatesARunTargetError(t *testing.T) {
 	t.Parallel()
 
-	e := &externalRuns{cache: make(map[string]Process), linked: make(map[Process]bool)}
+	e := &externalRuns{cache: make(map[string]Process), linked: make(map[Process]bool), loader: testLoader(t)}
 
 	_, err := e.loadTarget(t.Context(), "", "#")
 	if err == nil {
@@ -674,7 +674,7 @@ steps:
     out: [out]
 `)
 
-	l := testLoader(t, WithExtensions(SchemaExtension(loadExtensionSchema(t))))
+	l := fileLoader(t, WithExtensions(SchemaExtension(loadExtensionSchema(t))))
 
 	process, err := l.LoadFile(t.Context(), parent)
 	if err != nil {

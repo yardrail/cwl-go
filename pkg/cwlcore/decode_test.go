@@ -751,12 +751,12 @@ func TestLoadRejectsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := testLoader(t).Load(ctx, []byte("class: Operation\n"), "in.cwl")
+	_, err := fileLoader(t).Load(ctx, []byte("class: Operation\n"), "in.cwl")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Load with a canceled context returned %v, want context.Canceled", err)
 	}
 
-	_, err = testLoader(t).LoadFile(ctx, "in.cwl")
+	_, err = fileLoader(t).LoadFile(ctx, "in.cwl")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("LoadFile with a canceled context returned %v, want context.Canceled", err)
 	}

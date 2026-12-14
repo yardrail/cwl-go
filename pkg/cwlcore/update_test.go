@@ -687,7 +687,7 @@ outputs: []
 func TestLoadFileDocumentReportsAnUnfetchableReference(t *testing.T) {
 	t.Parallel()
 
-	_, err := testLoader(t).LoadFileDocument(t.Context(), "no-such-document.cwl")
+	_, err := fileLoader(t).LoadFileDocument(t.Context(), "no-such-document.cwl")
 	if err == nil {
 		t.Fatal("LoadFileDocument succeeded on a document that does not exist")
 	}

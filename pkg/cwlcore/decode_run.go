@@ -193,21 +193,22 @@ type runTarget struct {
 	fragment string
 }
 
-// runTargetOf resolves a run reference against its document's base URI.
-func runTargetOf(base, ref string) (runTarget, error) {
+// runTargetOf resolves a run reference against its document's base URI, with fetcher's Normalize.
+func runTargetOf(fetcher salad.Fetcher, base, ref string) (runTarget, error) {
 	document := documentPart(ref)
 	if document == "" {
 		document = documentPart(base)
 	}
 
-	uri, err := documentFetcher().Normalize(documentPart(base), document)
+	uri, err := fetcher.Normalize(documentPart(base), document)
 	if err != nil {
-		return runTarget{}, salad.Errorf(
+		return runTarget{}, salad.Wrapf(
 			salad.SourceLine{
 				File:  base,
 				Start: salad.Position{Line: 0, Column: 0, Offset: 0},
 				End:   salad.Position{Line: 0, Column: 0, Offset: 0},
 			},
+			err,
 			"the reference cannot be resolved against %s: %s",
 			base,
 			err,
@@ -309,7 +310,7 @@ func (e *externalRuns) linkStep(ctx context.Context, step *WorkflowStep, base st
 
 // loadTarget resolves a reference and loads what it names.
 func (e *externalRuns) loadTarget(ctx context.Context, base, ref string) (Process, error) {
-	target, err := runTargetOf(base, ref)
+	target, err := runTargetOf(e.loader.fetcher, base, ref)
 	if err != nil {
 		return nil, err
 	}

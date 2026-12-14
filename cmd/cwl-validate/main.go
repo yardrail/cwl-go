@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // toolName is how the tool names itself in its usage and version output.
@@ -84,9 +85,9 @@ type config struct {
 	help      bool
 }
 
-// loader builds the loader the strict and enable-ext flags ask for.
+// loader builds the loader the strict and enable-ext flags ask for, reading file:// and http(s)://.
 func (c *config) loader() (*cwlcore.Loader, error) {
-	var opts []cwlcore.LoaderOption
+	opts := []cwlcore.LoaderOption{cwlcore.WithFetcher(salad.NewDefaultFetcher())}
 
 	if c.strict {
 		opts = append(opts, cwlcore.Strict(true))

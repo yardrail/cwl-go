@@ -10,6 +10,7 @@ import (
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
 	"github.com/yardrail/cwl-go/pkg/cwlexec"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // emptyJobName is the synthetic file name for tests with no job file.
@@ -31,9 +32,10 @@ type invocation struct {
 	enableExt bool
 }
 
-// loader builds the loader for the run's document: strict, with cwltool:Loop when enableExt is set.
+// loader builds the loader for the run's document: strict, reading file:// and http(s)://, with
+// cwltool:Loop when enableExt is set.
 func (run *invocation) loader() (*cwlcore.Loader, error) {
-	opts := []cwlcore.LoaderOption{cwlcore.Strict(true)}
+	opts := []cwlcore.LoaderOption{cwlcore.Strict(true), cwlcore.WithFetcher(salad.NewDefaultFetcher())}
 	if run.enableExt {
 		opts = append(opts, cwlcore.WithExtensions(cwlcore.Loop()))
 	}

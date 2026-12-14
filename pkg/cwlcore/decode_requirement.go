@@ -1,6 +1,10 @@
 package cwlcore
 
-import "github.com/yardrail/cwl-go/pkg/salad"
+import (
+	"slices"
+
+	"github.com/yardrail/cwl-go/pkg/salad"
+)
 
 // Decoding requirements and hints from validated salad nodes.
 
@@ -74,7 +78,8 @@ func (d *decoder) requirement(node salad.Node) ProcessRequirement {
 		return decode(d, m)
 	}
 
-	d.misplacedLoop(m, class, "a process's requirements")
+	d.rejectMisplaced(m, class, "a process's requirements")
+	d.rejectInactive(m, class)
 
 	return &RawRequirement{requirementBase: requirementBase{}, Node: node, ClassIRI: class}
 }
@@ -96,9 +101,41 @@ func (d *decoder) hint(node salad.Node) Hint {
 		return decode(d, m)
 	}
 
-	d.misplacedLoop(m, class, "hints")
+	d.rejectMisplaced(m, class, "hints")
 
 	return &RawHint{Node: node, ClassIRI: class}
+}
+
+// rejectInactive lets each built-in extension whose decode rules do not apply here fail a requirement of a
+// class it owns: the loader does not enable the extension, or the document declared a version before v1.2.
+// So no schema, however it names its records, and no older document can make such a requirement load
+// without the extension's decode rules.
+func (d *decoder) rejectInactive(m *salad.MapNode, class string) {
+	for _, spec := range builtinOrder {
+		if spec.rejectInactive == nil {
+			continue
+		}
+
+		// The version comes first: for an older document, enabling the extension would not help.
+		switch {
+		case !versionTakesExtensions(d.declared):
+			spec.rejectInactive(d, m, class, "the "+spec.name+" extension applies to CWL "+CWLVersionV12+
+				" documents only, and this one declares "+d.declared)
+		case !slices.Contains(d.loader.specs, spec):
+			spec.rejectInactive(d, m, class, "the loader does not enable the "+spec.name+" extension; build it "+
+				"with WithExtensions(Loop())")
+		default:
+		}
+	}
+}
+
+// rejectMisplaced lets each extension fail a class found where it forbids it.
+func (d *decoder) rejectMisplaced(m *salad.MapNode, class, where string) {
+	for _, spec := range d.specs() {
+		if spec.rejectMisplaced != nil {
+			spec.rejectMisplaced(d, m, class, where)
+		}
+	}
 }
 
 // inlineJavascriptRequirement decodes an InlineJavascriptRequirement.

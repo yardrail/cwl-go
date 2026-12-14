@@ -87,10 +87,17 @@
 // nested run with no answer suspends again at once, with no handler called. The subworkflow step a nested
 // run belongs to is not admitted again: its when, valueFrom and resource expressions are not re-evaluated.
 //
+// # Job-order requirements
+//
+// [ParseJobOrder] and [LoadJobOrder] merge the input object's cwl:requirements into the process's own.
+// They are decoded with the loader that decoded the process ([cwlcore.Process.Loader]), so they see the
+// extensions the process document did. A cwltool:Loop there is always rejected: as misplaced by a loader
+// with [cwlcore.Loop], as not enabled by one without it.
+//
 // # Loops
 //
 // A step carrying [cwlcore.WorkflowStep.Loop] (the cwltool:Loop extension, decoded when a document is
-// loaded with [cwlcore.WithLoopExtension]) runs its process repeatedly. Its inputs are resolved once,
+// loaded by a [cwlcore.Loader] with [cwlcore.Loop]) runs its process repeatedly. Its inputs are resolved once,
 // step-level valueFrom included, and loopWhen is evaluated against them before every iteration. After
 // an iteration succeeds, each loop entry sets its input for the next one from the step's own outputs
 // (loopSource, merged with linkMerge, filtered with pickValue, replaced by its default when null),

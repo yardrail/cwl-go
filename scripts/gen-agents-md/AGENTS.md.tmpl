@@ -7,6 +7,27 @@ This project uses [Task](https://taskfile.dev) (`Taskfile.yml`) to run common wo
 {{range .Tasks}}- `{{.Name}}` — {{.Desc}}
 {{end -}}
 
+## Extensions and loading
+
+- Every function that produces a `cwlcore.Process`, a `*cwlcore.Document` or a
+  `*cwlcore.Loader` from nothing decoded is a method on `*cwlcore.Loader` or
+  `*cwlcore.Document`, or `cwlcore.NewLoader`. There are no package-level load or
+  decode functions and no default loader. Options go to `NewLoader` only.
+- Only `(*Loader).decoder` builds a decoder; it reads the hooks from its loader,
+  so every decode runs the loader's extensions. Only `(*ProcessBase).Loader` and
+  the SchemaDefRequirement resolver use the extension-less base loader. Code
+  that decodes later on a process's behalf uses `p.Loader()`.
+- Extensions apply to CWL v1.2 documents only. A built-in's requirement is
+  rejected wherever its rules do not apply (loader without it, or an older
+  document), never kept raw. A new extension is one
+  `extensionSpec` (`pkg/cwlcore/extension.go`): the schema it merges into v1.2,
+  the classes it owns, and its decode hooks. A built-in one is also listed in
+  `builtinOrder`; its merge is memoized per set of built-ins (`builtinBase`).
+- `pkg/cwlcore/api_nocompile_test.go` and `pkg/cwlcore/api_shape_test.go`
+  enforce these rules by type-checking source (skipped under `-short`). They do
+  not judge what an accessor taking a decoded value does with it, or whether a
+  loader another package builds with `NewLoader` has the right extensions.
+
 ## Package map
 
 Package doc comments for everything under `cmd/` and `pkg/`, scraped via `go list`.

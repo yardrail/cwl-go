@@ -28,11 +28,25 @@ type ProcessBase struct {
 	Requirements []ProcessRequirement
 	Hints        []Hint
 	Intent       []string
+
+	// loader decoded the process; nil for one built in code.
+	loader *Loader
 }
 
 // Base returns a pointer to the ProcessBase.
 func (p *ProcessBase) Base() *ProcessBase {
 	return p
+}
+
+// Loader returns the loader that decoded the process, so anything decoded on its behalf later (such as
+// job-order requirements) runs with the same extensions. A process built in code, or rebuilt from a
+// serialized form, reports a base loader with no extensions.
+func (p *ProcessBase) Loader() *Loader {
+	if p.loader == nil {
+		return baseLoader()
+	}
+
+	return p.loader
 }
 
 // isProcess seals the Process interface.

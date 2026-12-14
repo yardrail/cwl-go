@@ -216,7 +216,7 @@ const toolWithRequirement = "class: CommandLineTool\ncwlVersion: v1.2\ninputs: [
 func assertDecodeFails(t *testing.T, src, contains string) {
 	t.Helper()
 
-	_, err := Decode(parseDoc(t, "bad.cwl", src))
+	_, err := adopt(t, parseDoc(t, "bad.cwl", src)).Decode()
 	if err == nil {
 		t.Fatal("Decode succeeded, want an error")
 	}
@@ -268,7 +268,7 @@ func TestDecodeArgumentThatIsNeitherStringNorBinding(t *testing.T) {
 
 	const src = "class: CommandLineTool\ncwlVersion: v1.2\ninputs: []\noutputs: []\narguments: [7]\n"
 
-	_, err := Decode(parseDoc(t, "bad.cwl", src))
+	_, err := adopt(t, parseDoc(t, "bad.cwl", src)).Decode()
 	if err == nil {
 		t.Fatal("Decode succeeded, want an error")
 	}
@@ -288,7 +288,7 @@ func TestDecodeStepOutputAsMapping(t *testing.T) {
 func TestDecodeNodeRejectsNothing(t *testing.T) {
 	t.Parallel()
 
-	_, err := DecodeNode(nil)
+	_, err := testLoader(t).DecodeNode(nil)
 	if err == nil {
 		t.Fatal("DecodeNode(nil) succeeded, want an error")
 	}
@@ -317,7 +317,7 @@ outputs:
 
 	root := parseDoc(t, "bad.cwl", src).Root
 
-	_, err := DecodeNode(root)
+	_, err := testLoader(t).DecodeNode(root)
 	if err == nil {
 		t.Fatal("DecodeNode succeeded, want the collected errors")
 	}
@@ -367,7 +367,7 @@ func TestDecodeAllReportsABrokenGraphEntry(t *testing.T) {
   - 7
 `
 
-	_, err := DecodeAll(parseDoc(t, "bad.cwl", src))
+	_, err := adopt(t, parseDoc(t, "bad.cwl", src)).DecodeAll()
 	if err == nil {
 		t.Error("DecodeAll succeeded, want an error naming the broken entry")
 	}
@@ -378,7 +378,7 @@ func TestDecodeGraphOfNothingUsable(t *testing.T) {
 
 	// A graph whose entries are not even mappings still reports which
 	// identifiers it found, which in this case is none at all.
-	_, err := Decode(parseDoc(t, "bad.cwl", "$graph: [7]\n"))
+	_, err := adopt(t, parseDoc(t, "bad.cwl", "$graph: [7]\n")).Decode()
 	if err == nil {
 		t.Fatal("Decode succeeded, want an error")
 	}
@@ -396,7 +396,7 @@ func TestDecoderErrOr(t *testing.T) {
 	// A decoder that produced no value must have said why. errOr says it on
 	// the decoder's behalf if it somehow did not, which is what stops a nil
 	// error from ever accompanying a nil Process.
-	supplied := newDecoder().errOr(loc, "nothing came of it")
+	supplied := baseLoader().decoder(nil, "").errOr(loc, "nothing came of it")
 	if supplied == nil {
 		t.Fatal("errOr returned nil for a decoder that recorded nothing")
 	}
@@ -408,7 +408,7 @@ func TestDecoderErrOr(t *testing.T) {
 	}
 
 	// When the decoder did record something, that is what comes back.
-	d := newDecoder()
+	d := baseLoader().decoder(nil, "")
 	d.failf(loc, "the real problem")
 
 	recorded := d.errOr(loc, "nothing came of it")
@@ -426,7 +426,7 @@ func TestDecodeNeverReturnsANilProcessWithoutAnError(t *testing.T) {
 		"class: Operation\ncwlVersion: v1.2\ninputs: []\noutputs: []\n",
 		"class: ex:Custom\ncwlVersion: v1.2\ninputs: []\noutputs: []\n",
 	} {
-		process, err := Decode(parseDoc(t, "in.cwl", src))
+		process, err := adopt(t, parseDoc(t, "in.cwl", src)).Decode()
 		if err != nil {
 			t.Fatalf("Decode: %v", err)
 		}
@@ -451,12 +451,12 @@ func TestBlankNodeIDOfNothing(t *testing.T) {
 func TestLoadRejectsUnparseableSource(t *testing.T) {
 	t.Parallel()
 
-	_, err := Load(t.Context(), []byte("class: [\n"), "bad.cwl")
+	_, err := testLoader(t).Load(t.Context(), []byte("class: [\n"), "bad.cwl")
 	if err == nil {
 		t.Error("Load succeeded on unparseable YAML, want an error")
 	}
 
-	_, err = Load(t.Context(), []byte("class: NoSuchClass\n"), "bad.cwl")
+	_, err = testLoader(t).Load(t.Context(), []byte("class: NoSuchClass\n"), "bad.cwl")
 	if err == nil {
 		t.Error("Load succeeded on a schema-invalid document, want an error")
 	}
@@ -465,7 +465,7 @@ func TestLoadRejectsUnparseableSource(t *testing.T) {
 func TestLoadFileRejectsAMissingDocument(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadFile(t.Context(), "testdata/decode/no-such-file.cwl")
+	_, err := testLoader(t).LoadFile(t.Context(), "testdata/decode/no-such-file.cwl")
 	if err == nil {
 		t.Error("LoadFile succeeded on a missing document, want an error")
 	}
@@ -479,7 +479,7 @@ func TestLoadFileRejectsAMissingDocument(t *testing.T) {
 func TestLoadFileRejectsUnparseableSource(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadFile(t.Context(), fixturePath("unparseable.cwl"))
+	_, err := testLoader(t).LoadFile(t.Context(), fixturePath("unparseable.cwl"))
 	if err == nil {
 		t.Error("LoadFile succeeded on unparseable YAML, want an error")
 	}
@@ -509,7 +509,7 @@ func TestInvalidDocumentFallsBackForANonSaladError(t *testing.T) {
 func TestLoadFileReportsAnUnresolvableDocumentReference(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadFile(t.Context(), "#main")
+	_, err := testLoader(t).LoadFile(t.Context(), "#main")
 	if err == nil {
 		t.Fatal("LoadFile(#main) succeeded, want an error resolving the empty document reference")
 	}

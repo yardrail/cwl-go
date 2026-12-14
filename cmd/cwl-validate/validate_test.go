@@ -16,7 +16,7 @@ const extensionClass = "http://example.org/ext#Magic"
 // this implementation cannot honor.
 //
 // It is built rather than loaded because no document can currently reach this
-// state through cwlcore.LoadFile: the loader's link check rejects a class IRI
+// state through Loader.LoadFile: the loader's link check rejects a class IRI
 // it cannot resolve before decoding ever produces a RawRequirement. The gate
 // itself is still the specification's, and still worth holding to.
 func processWithUnknownRequirement() cwlcore.Process {

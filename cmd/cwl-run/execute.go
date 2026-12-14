@@ -49,7 +49,12 @@ func execute(ctx context.Context, cfg *config, stdout, stderr io.Writer) error {
 
 // produce loads and runs a CWL document, returning the output object.
 func produce(ctx context.Context, cfg *config, stderr io.Writer) (map[string]any, error) {
-	process, err := cwlcore.LoadFile(ctx, cfg.process, cfg.loadOptions()...)
+	loader, err := cfg.loader()
+	if err != nil {
+		return nil, err
+	}
+
+	process, err := loader.LoadFile(ctx, cfg.process)
 	if err != nil {
 		return nil, unsupportedVersion(cfg.process, err)
 	}
@@ -163,14 +168,14 @@ func (c *config) execConfig(stderr io.Writer) (*cwlexec.Config, error) {
 	}, nil
 }
 
-// loadOptions renders the command line as the loader settings for the process.
-func (c *config) loadOptions() []cwlcore.LoadOption {
-	opts := []cwlcore.LoadOption{cwlcore.Strict(true)}
+// loader builds the loader the command line asks for: strict, with cwltool:Loop under -enable-ext.
+func (c *config) loader() (*cwlcore.Loader, error) {
+	opts := []cwlcore.LoaderOption{cwlcore.Strict(true)}
 	if c.enableExt {
-		opts = append(opts, cwlcore.WithLoopExtension())
+		opts = append(opts, cwlcore.WithExtensions(cwlcore.Loop()))
 	}
 
-	return opts
+	return cwlcore.NewLoader(opts...)
 }
 
 // containerPolicy maps the container opt-out flags to [cwlexec.ContainerPolicy].

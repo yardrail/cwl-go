@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestExecutePropagatesARunError(t *testing.T) {
 		t.Fatalf("resolving the fixture: %v", err)
 	}
 
-	process, err := cwlcore.LoadFile(t.Context(), path, cwlcore.Strict(true))
+	process, err := strictLoad(t, path)
 	if err != nil {
 		t.Fatalf("loading the fixture: %v", err)
 	}
@@ -112,7 +113,7 @@ func TestExecuteRejectsAnUnplannableWorkflow(t *testing.T) {
 
 	path := runFixture(t, "unknown-output-source.cwl")
 
-	process, err := cwlcore.LoadFile(t.Context(), path, cwlcore.Strict(true))
+	process, err := strictLoad(t, path)
 	if err != nil {
 		t.Fatalf("loading the fixture: %v", err)
 	}
@@ -186,5 +187,31 @@ func TestOutputObjectRendersNullsExplicitly(t *testing.T) {
 	missing, ok := object["missing"]
 	if !ok || missing != nil {
 		t.Errorf(`object["missing"] = %v, %v, want nil, true`, missing, ok)
+	}
+}
+
+// strictLoad loads path with a strict loader.
+func strictLoad(t *testing.T, path string) (cwlcore.Process, error) {
+	t.Helper()
+
+	loader, err := cwlcore.NewLoader(cwlcore.Strict(true))
+	if err != nil {
+		t.Fatalf("NewLoader: %v", err)
+	}
+
+	return loader.LoadFile(t.Context(), path)
+}
+
+// TestProduceValidatesStrictly checks that the driver loads strictly, as the conformance suite expects.
+func TestProduceValidatesStrictly(t *testing.T) {
+	t.Parallel()
+
+	path := runFixture(t, "undeclared-field.cwl")
+	run := &invocation{process: path, job: "", outDir: t.TempDir(), baseDir: filepath.Dir(path)}
+
+	// Leniently loaded, the tool runs and succeeds; strictly, it fails validation.
+	_, err := produce(t.Context(), run)
+	if err == nil || !strings.Contains(err.Error(), "is not valid CWL") {
+		t.Errorf("produce = %v, want the undeclared field refused by validation", err)
 	}
 }

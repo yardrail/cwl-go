@@ -63,7 +63,12 @@ steps:
 func Example_resumeNested() {
 	ctx := context.Background()
 
-	process, err := cwlcore.Load(ctx, []byte(refineDocument), "file:///refine.cwl", cwlcore.WithLoopExtension())
+	loader, err := cwlcore.NewLoader(cwlcore.WithExtensions(cwlcore.Loop()))
+	if err != nil {
+		panic(err)
+	}
+
+	process, err := loader.Load(ctx, []byte(refineDocument), "file:///refine.cwl")
 	if err != nil {
 		panic(err)
 	}

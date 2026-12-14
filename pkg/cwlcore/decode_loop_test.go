@@ -2,6 +2,7 @@ package cwlcore
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -96,13 +97,11 @@ func stepLoopReq(body ...string) string {
 	return loopReq("      ", body...)
 }
 
-// loadLoopDoc loads doc with the loop extension and strict validation, plus any extra options.
-func loadLoopDoc(t *testing.T, doc *loopDoc, opts ...LoadOption) (Process, error) {
+// loadLoopDoc loads doc with the loop extension and strict validation.
+func loadLoopDoc(t *testing.T, doc *loopDoc) (Process, error) {
 	t.Helper()
 
-	all := append([]LoadOption{WithLoopExtension(), Strict(true)}, opts...)
-
-	return Load(t.Context(), doc.render(), loopBase, all...)
+	return testLoader(t, WithExtensions(Loop()), Strict(true)).Load(t.Context(), doc.render(), loopBase)
 }
 
 // loopStepOf returns the only step of a decoded loop document.
@@ -356,12 +355,12 @@ func TestLoadLoopRejects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			opts := []LoadOption{WithLoopExtension(), Strict(!tc.lenient)}
+			opts := []LoaderOption{WithExtensions(Loop()), Strict(!tc.lenient)}
 			if tc.noExt {
-				opts = []LoadOption{Strict(true)}
+				opts = []LoaderOption{Strict(true)}
 			}
 
-			_, err := Load(t.Context(), tc.doc.render(), loopBase, opts...)
+			_, err := testLoader(t, opts...).Load(t.Context(), tc.doc.render(), loopBase)
 			assertLoadRejected(t, err, tc.wantIs, tc.wantText)
 		})
 	}
@@ -503,54 +502,6 @@ func TestLoopOutputMethodSymbols(t *testing.T) {
 	}
 }
 
-func TestLoopExtensionSchemaMergesWithOthers(t *testing.T) {
-	t.Parallel()
-
-	loop, err := LoopExtensionSchema()
-	if err != nil {
-		t.Fatalf("LoopExtensionSchema: %v", err)
-	}
-
-	merged, err := MergeExtensionSchemas([]*salad.LoadedSchema{loop, loadExtensionSchema(t)})
-	if err != nil {
-		t.Fatalf("MergeExtensionSchemas: %v", err)
-	}
-
-	doc := &loopDoc{stepReqs: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
-
-	process, err := Load(t.Context(), doc.render(), loopBase,
-		WithPremergedSchema(merged), WithLoopExtension(), Strict(true))
-	if err != nil {
-		t.Fatalf("Load with the premerged schema: %v", err)
-	}
-
-	if loopStepOf(t, process).Loop == nil {
-		t.Fatal("the premerged schema loaded the document but the loop was not lifted")
-	}
-
-	// The extension fixture's own classes still validate against the same merged schema.
-	_, err = Load(t.Context(), fixtureSource(t, "extension_process.cwl"), fixturePath("extension_process.cwl"),
-		WithPremergedSchema(merged), Strict(true))
-	if err != nil {
-		t.Fatalf("Load of the other extension's document: %v", err)
-	}
-}
-
-func TestLoopExtensionComposesWithAnotherExtension(t *testing.T) {
-	t.Parallel()
-
-	doc := &loopDoc{stepReqs: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
-
-	process, err := loadLoopDoc(t, doc, WithExtensionSchema(loadExtensionSchema(t)))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-
-	if loopStepOf(t, process).Loop == nil {
-		t.Fatal("the loop was not lifted")
-	}
-}
-
 func TestLoopSchemaIsVendoredWithItsLicense(t *testing.T) {
 	t.Parallel()
 
@@ -574,7 +525,7 @@ func TestLoopHintsLoadWithoutTheExtension(t *testing.T) {
 		assertLoadsWithoutLifting(t, name, doc)
 	}
 
-	process, err := Load(t.Context(), stepHint.render(), loopBase)
+	process, err := testLoader(t).Load(t.Context(), stepHint.render(), loopBase)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -594,7 +545,7 @@ func assertLoadsWithoutLifting(t *testing.T, name string, doc []byte) {
 	t.Helper()
 
 	for _, strict := range []bool{false, true} {
-		process, err := Load(t.Context(), doc, loopBase, Strict(strict))
+		process, err := testLoader(t, Strict(strict)).Load(t.Context(), doc, loopBase)
 		if err != nil {
 			t.Fatalf("%s, strict %v: Load without the extension: %v", name, strict, err)
 		}
@@ -605,36 +556,40 @@ func assertLoadsWithoutLifting(t *testing.T, name string, doc []byte) {
 	}
 }
 
-func TestLoopIsLiftedOnlyWhenTheExtensionIsEnabled(t *testing.T) {
+// TestAHostCopyOfTheLoopSchemaIsRejected checks that the loop schema cannot be enabled without the
+// loop's decode rules: a SchemaExtension describing cwltool:Loop (the vendored schema, or a host's own
+// copy of it) fails NewLoader, alone or beside Loop(), and points at Loop().
+func TestAHostCopyOfTheLoopSchemaIsRejected(t *testing.T) {
 	t.Parallel()
 
-	loop, err := LoopExtensionSchema()
+	vendored, err := loopSchema()
 	if err != nil {
-		t.Fatalf("LoopExtensionSchema: %v", err)
+		t.Fatalf("loopSchema: %v", err)
 	}
 
-	merged, err := MergeExtensionSchemas([]*salad.LoadedSchema{loop})
+	src, err := schemaExtFS.ReadFile(loopSchemaRef)
 	if err != nil {
-		t.Fatalf("MergeExtensionSchemas: %v", err)
+		t.Fatalf("reading the loop schema: %v", err)
+	}
+
+	hostCopy := loadExtensionSchemaSource(t, string(src))
+
+	for name, exts := range map[string][]Extension{
+		"vendored schema alone":   {SchemaExtension(vendored)},
+		"host copy alone":         {SchemaExtension(hostCopy)},
+		"host copy beside Loop()": {Loop(), SchemaExtension(hostCopy)},
+	} {
+		_, newErr := NewLoader(WithExtensions(exts...))
+		if !errors.Is(newErr, ErrInvalidExtension) || !strings.Contains(newErr.Error(), loopSpec.name) {
+			t.Errorf("%s: NewLoader = %v, want ErrInvalidExtension naming %s", name, newErr, loopSpec.name)
+		}
 	}
 
 	doc := &loopDoc{stepReqs: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
 
-	// A host schema that already accepts the class does not opt the load in.
-	process, err := Load(t.Context(), doc.render(), loopBase, WithPremergedSchema(merged), Strict(true))
+	process, err := testLoader(t, WithExtensions(Loop()), Strict(true)).Load(t.Context(), doc.render(), loopBase)
 	if err != nil {
-		t.Fatalf("Load with a host schema: %v", err)
-	}
-
-	step := loopStepOf(t, process)
-	if step.Loop != nil || len(step.Requirements) != 1 || step.Requirements[0].Class() != ClassLoop {
-		t.Fatalf("Loop = %+v, Requirements = %#v; want the requirement left in place", step.Loop, step.Requirements)
-	}
-
-	process, err = Load(t.Context(), doc.render(), loopBase,
-		WithPremergedSchema(merged), WithLoopExtension(), Strict(true))
-	if err != nil {
-		t.Fatalf("Load with a host schema and the extension: %v", err)
+		t.Fatalf("Load with the extension: %v", err)
 	}
 
 	if loopStepOf(t, process).Loop == nil {
@@ -677,7 +632,11 @@ steps:
 	writeFixture(t, filepath.Join(dir, "child.cwl"), child)
 	writeFixture(t, filepath.Join(dir, "parent.cwl"), parent)
 
-	process, err := LoadFile(t.Context(), filepath.Join(dir, "parent.cwl"), WithLoopExtension(), Strict(true))
+	process, err := testLoader(
+		t,
+		WithExtensions(Loop()),
+		Strict(true),
+	).LoadFile(t.Context(), filepath.Join(dir, "parent.cwl"))
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
@@ -722,5 +681,136 @@ func TestLoadLoopAcceptsANullDefaultEntry(t *testing.T) {
 	entries := loopStepOf(t, process).Loop.Inputs
 	if len(entries) != 1 || entries[0].Default == nil || !salad.IsNull(entries[0].Default) {
 		t.Fatalf("entries = %#v, want one whose default is an explicit null", entries)
+	}
+}
+
+// TestLoopOnlyAppliesToV12 checks that a loader with the cwltool:Loop extension validates only documents
+// declaring CWL v1.2 against the extension's schema: the same workflow declared v1.0 or v1.1 is refused.
+func TestLoopOnlyAppliesToV12(t *testing.T) {
+	t.Parallel()
+
+	valid := stepLoopReq(lineLoopWhen, lineLoopI1O1)
+
+	tests := []struct {
+		version string
+		strict  bool
+		lifted  bool
+	}{
+		{version: CWLVersionV10, strict: true, lifted: false},
+		{version: CWLVersionV11, strict: true, lifted: false},
+		{version: CWLVersionV12, strict: true, lifted: true},
+		{version: CWLVersionV10, strict: false, lifted: false},
+		{version: CWLVersionV11, strict: false, lifted: false},
+		{version: CWLVersionV12, strict: false, lifted: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("%s strict %t", tc.version, tc.strict), func(t *testing.T) {
+			t.Parallel()
+
+			doc := loopDoc{version: tc.version, stepReqs: valid}
+			l := testLoader(t, WithExtensions(Loop()), Strict(tc.strict))
+
+			process, err := l.Load(t.Context(), doc.render(), loopBase)
+
+			switch {
+			case tc.lifted:
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+
+				assertLift(t, loopStepOf(t, process), true)
+			case tc.strict:
+				assertLoadRejected(t, err, nil, `the field "loopWhen" is not declared`)
+			default:
+				// Not strict, the older schema lets the unknown requirement through, but the loop's rules do
+				// not apply to an older document, so the requirement is refused rather than kept raw (which
+				// would run the step once). Every way of decoding the document must agree.
+				assertLoadRejected(t, err, ErrInvalidLoop, "applies to CWL v1.2 documents only")
+				assertEveryDecodeRejects(t, l, doc.render())
+			}
+		})
+	}
+}
+
+// assertEveryDecodeRejects loads src as a document and checks that Decode, DecodeAll and DecodeNode each
+// refuse it with ErrInvalidLoop, because the loop's rules apply to v1.2 documents only.
+func assertEveryDecodeRejects(t *testing.T, l *Loader, src []byte) {
+	t.Helper()
+
+	doc, err := l.LoadDocument(t.Context(), src, loopBase)
+	if err != nil {
+		t.Fatalf("LoadDocument: %v", err)
+	}
+
+	_, decodeErr := doc.Decode()
+	_, allErr := doc.DecodeAll()
+	_, nodeErr := doc.DecodeNode(doc.Root())
+
+	for name, err := range map[string]error{"Decode": decodeErr, "DecodeAll": allErr, "DecodeNode": nodeErr} {
+		if !errors.Is(err, ErrInvalidLoop) ||
+			!strings.Contains(errorTree(t, err), "applies to CWL v1.2 documents only") {
+			t.Errorf("%s = %v, want ErrInvalidLoop because the loop applies to v1.2 only", name, err)
+		}
+	}
+}
+
+// TestALoopSchemaUnderAnotherBaseCannotLoadALoop checks that a schema describing the loop under another
+// $base, which the owned-class check cannot recognize, still cannot make a loop requirement load and run
+// its step once: without Loop() the decoder refuses the requirement.
+func TestALoopSchemaUnderAnotherBaseCannotLoadALoop(t *testing.T) {
+	t.Parallel()
+
+	src, err := schemaExtFS.ReadFile(loopSchemaRef)
+	if err != nil {
+		t.Fatalf("reading the loop schema: %v", err)
+	}
+
+	moved := strings.Replace(string(src), "$base: http://commonwl.org/cwltool#", "$base: https://example.com/host#", 1)
+	if moved == string(src) {
+		t.Fatal("the loop schema no longer declares the $base this test replaces")
+	}
+
+	l := testLoader(t, WithExtensions(SchemaExtension(loadExtensionSchemaSource(t, moved))), Strict(true))
+	doc := loopDoc{stepReqs: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
+
+	_, err = l.Load(t.Context(), doc.render(), loopBase)
+	assertLoadRejected(t, err, ErrInvalidLoop, "the loader does not enable the cwltool:Loop extension")
+}
+
+// TestEachOwnedLoopClassIsReserved checks that a host schema defining either loop class alone is refused.
+func TestEachOwnedLoopClassIsReserved(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"Loop", "LoopInput"} {
+		schema := loadExtensionSchemaSource(t, `$base: "http://commonwl.org/cwltool#"
+$graph:
+- name: `+name+`
+  type: record
+  fields:
+    - name: note
+      type: string
+`)
+
+		_, err := NewLoader(WithExtensions(SchemaExtension(schema)))
+		if !errors.Is(err, ErrInvalidExtension) {
+			t.Errorf("a schema defining only %s: NewLoader = %v, want ErrInvalidExtension", name, err)
+		}
+	}
+}
+
+// TestAnOlderDocumentsLoopIsRefusedForItsVersionFirst checks that a loader without the extension refuses a
+// loop in a v1.0 document because of the version, not because the extension is off: enabling it would not
+// help.
+func TestAnOlderDocumentsLoopIsRefusedForItsVersionFirst(t *testing.T) {
+	t.Parallel()
+
+	doc := loopDoc{version: CWLVersionV10, stepReqs: stepLoopReq(lineLoopWhen, lineLoopI1O1)}
+
+	_, err := testLoader(t).Load(t.Context(), doc.render(), loopBase)
+	assertLoadRejected(t, err, ErrInvalidLoop, "applies to CWL v1.2 documents only")
+
+	if strings.Contains(errorTree(t, err), "does not enable") {
+		t.Errorf("the error also says the extension is not enabled:\n%s", errorTree(t, err))
 	}
 }

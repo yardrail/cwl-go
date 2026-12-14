@@ -26,6 +26,7 @@ func (d *decoder) processBase(m *salad.MapNode) ProcessBase {
 		Requirements: d.requirements(m, keyRequirements),
 		Hints:        d.hints(m, keyHints),
 		Intent:       d.textList(m, keyIntent),
+		loader:       d.loader,
 	}
 }
 
@@ -111,18 +112,18 @@ const cwlWorkflowIRI = "https://w3id.org/cwl/cwl#Workflow"
 
 // extendsWorkflow reports whether class transitively extends Workflow.
 func (d *decoder) extendsWorkflow(class string) bool {
-	if d.loaded == nil || d.loaded.Schema == nil {
+	if d.schema == nil || d.schema.Schema == nil {
 		return false
 	}
 
 	iri := class
-	if d.loaded.Context != nil {
-		if expanded, ok := d.loaded.Context.Vocab()[class]; ok {
+	if d.schema.Context != nil {
+		if expanded, ok := d.schema.Context.Vocab()[class]; ok {
 			iri = expanded
 		}
 	}
 
-	t, ok := d.loaded.Schema.Type(iri)
+	t, ok := d.schema.Schema.Type(iri)
 	if !ok {
 		return false
 	}
@@ -154,7 +155,7 @@ func (d *decoder) extendsTransitively(rec *salad.RecordType, target string) bool
 			return true
 		}
 
-		if t, ok := d.loaded.Schema.Type(name); ok {
+		if t, ok := d.schema.Schema.Type(name); ok {
 			if r, ok := t.(*salad.RecordType); ok {
 				queue = append(queue, r.Extends...)
 			}

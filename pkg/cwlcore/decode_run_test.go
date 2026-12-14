@@ -30,7 +30,7 @@ func runsPath(name string) string {
 func loadRuns(t *testing.T, name string) *Workflow {
 	t.Helper()
 
-	process, err := LoadFile(t.Context(), runsPath(name))
+	process, err := testLoader(t).LoadFile(t.Context(), runsPath(name))
 	if err != nil {
 		t.Fatalf("LoadFile(%s): %v", name, err)
 	}
@@ -116,7 +116,7 @@ func TestDecodeLeavesExternalRunReferencesAlone(t *testing.T) {
 	// to follow rather than reported as an error.
 	doc := parseDoc(t, runsPath("main.cwl"), string(fixtureSource(t, filepath.Join("runs", "main.cwl"))))
 
-	process, err := Decode(doc)
+	process, err := adopt(t, doc).Decode()
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestLoadFollowsRunReferencesFromAnyWorkingDirectory(t *testing.T) {
 		t.Fatalf("resolving the fixture path: %v", err)
 	}
 
-	process, err := LoadFile(t.Context(), absolute)
+	process, err := testLoader(t).LoadFile(t.Context(), absolute)
 	if err != nil {
 		t.Fatalf("LoadFile(%s): %v", absolute, err)
 	}
@@ -254,7 +254,7 @@ func TestLoadLinksSiblingsWhenTheGraphIsAddressedByFragment(t *testing.T) {
 
 			uri := runsPath(tc.fixture) + tc.fragment
 
-			process, err := LoadFile(t.Context(), uri)
+			process, err := testLoader(t).LoadFile(t.Context(), uri)
 			if err != nil {
 				t.Fatalf("LoadFile(%s): %v", uri, err)
 			}
@@ -290,7 +290,7 @@ $graph:
 
 	doc := parseDoc(t, "graph.cwl", src)
 
-	_, err := decodeAndResolve(t.Context(), resolvedDocument{doc: doc}, "wf", nil)
+	_, err := adopt(t, doc).resolve(t.Context(), "wf")
 	if err == nil {
 		t.Fatal("a step running an undeclared sibling was accepted, want an error")
 	}
@@ -321,7 +321,7 @@ $graph:
         out: []
 `
 
-	_, err := decodeFragment(parseDoc(t, "graph.cwl", src), "wf")
+	_, err := adopt(t, parseDoc(t, "graph.cwl", src)).decodeTarget("wf")
 	if err == nil {
 		t.Fatal("a workflow reached by fragment that runs itself was accepted, want an error")
 	}
@@ -367,7 +367,7 @@ $graph:
         out: []
 `
 
-	_, err := Decode(parseDoc(t, "cycle.cwl", src))
+	_, err := adopt(t, parseDoc(t, "cycle.cwl", src)).Decode()
 	if err == nil {
 		t.Fatal("Decode accepted a workflow that runs itself, want an error")
 	}
@@ -379,7 +379,7 @@ $graph:
 	}
 
 	// DecodeAll checks every process it returns, not only an entry point.
-	_, err = DecodeAll(parseDoc(t, "cycle.cwl", src))
+	_, err = adopt(t, parseDoc(t, "cycle.cwl", src)).DecodeAll()
 	if err == nil {
 		t.Error("DecodeAll accepted a workflow that runs itself, want an error")
 	}
@@ -412,7 +412,7 @@ func TestLoadRejectsRunCycles(t *testing.T) {
 func assertRunCycle(t *testing.T, fixture string, steps []string) {
 	t.Helper()
 
-	_, err := LoadFile(t.Context(), runsPath(fixture))
+	_, err := testLoader(t).LoadFile(t.Context(), runsPath(fixture))
 	if err == nil {
 		t.Fatal("LoadFile accepted a workflow that runs itself, want an error")
 	}
@@ -467,7 +467,7 @@ func TestLoadReportsAnUnresolvableRunReference(t *testing.T) {
 func assertUnresolvableRun(t *testing.T, fixture string, mentions []string) {
 	t.Helper()
 
-	_, err := LoadFile(t.Context(), runsPath(fixture))
+	_, err := testLoader(t).LoadFile(t.Context(), runsPath(fixture))
 	if err == nil {
 		t.Fatal("LoadFile accepted an unresolvable run reference, want an error")
 	}
@@ -640,12 +640,58 @@ steps:
     out: []
 `
 
-	_, err := Load(t.Context(), []byte(src), "orphan.cwl")
+	_, err := testLoader(t).Load(t.Context(), []byte(src), "orphan.cwl")
 	if err == nil {
 		t.Fatal("Load accepted a step running an object the document does not declare")
 	}
 
 	if !strings.Contains(errorTree(t, err), "orphan") {
 		t.Errorf("error does not name the offending step:\n%s", errorTree(t, err))
+	}
+}
+
+// TestExternalRunTargetsKeepSchemaAwareness checks that an external run: target decodes with the schema of
+// the loader that loaded the parent: a host class extending Workflow is an *ExtensionWorkflow there too,
+// not a *RawProcess.
+func TestExternalRunTargetsKeepSchemaAwareness(t *testing.T) {
+	t.Parallel()
+
+	target, err := filepath.Abs(fixturePath("extension_workflow_class.cwl"))
+	if err != nil {
+		t.Fatalf("resolving the fixture: %v", err)
+	}
+
+	parent := filepath.Join(t.TempDir(), "parent.cwl")
+	writeFixture(t, parent, `cwlVersion: v1.2
+class: Workflow
+requirements: {SubworkflowFeatureRequirement: {}}
+inputs: {message: string}
+outputs: {out: {type: string, outputSource: outer/out}}
+steps:
+  outer:
+    run: `+target+`
+    in: {message: message}
+    out: [out]
+`)
+
+	l := testLoader(t, WithExtensions(SchemaExtension(loadExtensionSchema(t))))
+
+	process, err := l.LoadFile(t.Context(), parent)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+
+	wf, ok := process.(*Workflow)
+	if !ok || len(wf.Steps) != 1 {
+		t.Fatalf("process = %#v, want a workflow with one step", process)
+	}
+
+	run := wf.Steps[0].Run.Process
+	if _, isExt := run.(*ExtensionWorkflow); !isExt {
+		t.Fatalf("the external run target is %T, want *ExtensionWorkflow", run)
+	}
+
+	if run.Loader() != l {
+		t.Error("the external run target does not report the parent's loader")
 	}
 }

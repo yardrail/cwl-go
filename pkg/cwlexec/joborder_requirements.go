@@ -16,7 +16,8 @@ const joKeyRequirements = "cwl:requirements"
 // joKeyProcessRequirements is the field name for requirements in a process document.
 const joKeyProcessRequirements = "requirements"
 
-// joMergeRequirements appends cwl:requirements from the input object to p's requirements.
+// joMergeRequirements appends cwl:requirements from the input object to p's requirements, decoded with the
+// loader that decoded p, so the requirements see the same extensions the process did.
 func joMergeRequirements(root salad.Node, p cwlcore.Process) error {
 	object, ok := salad.AsMap(root)
 	if !ok {
@@ -34,7 +35,7 @@ func joMergeRequirements(root salad.Node, p cwlcore.Process) error {
 		{Key: joKeyProcessRequirements, Value: node},
 	})
 
-	carrier, err := cwlcore.DecodeNode(synthetic)
+	carrier, err := p.Loader().DecodeNode(synthetic)
 	if err != nil {
 		return err
 	}

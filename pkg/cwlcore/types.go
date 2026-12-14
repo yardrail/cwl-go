@@ -12,6 +12,10 @@ type Process interface {
 	// Base returns a pointer to the embedded [ProcessBase].
 	Base() *ProcessBase
 
+	// Loader returns the loader that decoded the process. A process built in code reports a base loader
+	// with no extensions. Never nil.
+	Loader() *Loader
+
 	isProcess()
 }
 

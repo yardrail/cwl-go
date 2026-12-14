@@ -73,7 +73,7 @@ func (r *schemaDefResolver) byName(name string) (TypeRef, bool) {
 	}
 
 	r.active[key] = true
-	resolved := r.substitute(newDecoder().typeRef(node))
+	resolved := r.substitute(baseLoader().decoder(nil, "").typeRef(node))
 	delete(r.active, key)
 
 	return resolved, true

@@ -233,20 +233,15 @@ func namesUndeclaredObject(base, ref string) bool {
 type externalRuns struct {
 	cache  map[string]Process
 	linked map[Process]bool
-	cfg    *loadConfig
+	loader *Loader
 }
 
 // resolveExternalRuns follows all unresolved run references and checks for cycles.
-func resolveExternalRuns(
-	ctx context.Context,
-	p Process,
-	base, fragment string,
-	cfg *loadConfig,
-) error {
+func resolveExternalRuns(ctx context.Context, loader *Loader, p Process, base, fragment string) error {
 	runs := &externalRuns{
 		cache:  map[string]Process{cacheKey(base, fragment): p},
 		linked: make(map[Process]bool),
-		cfg:    cfg,
+		loader: loader,
 	}
 
 	err := runs.link(ctx, p, base)
@@ -322,19 +317,20 @@ func (e *externalRuns) loadTarget(ctx context.Context, base, ref string) (Proces
 	return e.load(ctx, target)
 }
 
-// load fetches, validates, decodes, and recursively links a target document.
+// load fetches, validates, decodes, and recursively links a target document, with the loader that loaded
+// the document referring to it.
 func (e *externalRuns) load(ctx context.Context, target runTarget) (Process, error) {
 	key := cacheKey(target.uri, target.fragment)
 	if cached, ok := e.cache[key]; ok {
 		return cached, nil
 	}
 
-	doc, err := loadFileDocument(ctx, target.uri, e.cfg)
+	doc, err := e.loader.LoadFileDocument(ctx, target.uri)
 	if err != nil {
 		return nil, err
 	}
 
-	process, err := decodeTargetWithSchema(doc, target.fragment, nil, e.cfg)
+	process, err := doc.decodeTarget(target.fragment)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +338,7 @@ func (e *externalRuns) load(ctx context.Context, target runTarget) (Process, err
 	// Cache before descending to break self-referencing cycles.
 	e.cache[key] = process
 
-	err = e.link(ctx, process, doc.BaseURI)
+	err = e.link(ctx, process, doc.BaseURI())
 	if err != nil {
 		return nil, err
 	}
@@ -353,33 +349,4 @@ func (e *externalRuns) load(ctx context.Context, target runTarget) (Process, err
 // cacheKey identifies a loaded object by document URI and fragment.
 func cacheKey(uri, fragment string) string {
 	return uri + "#" + fragment
-}
-
-// decodeTargetWithSchema decodes the fragment's object, or the document's entry point if no fragment, with
-// the load's decoder options and, when given, schema awareness for extension classes.
-func decodeTargetWithSchema(
-	doc *salad.Document, fragment string, loaded *salad.LoadedSchema, cfg *loadConfig,
-) (Process, error) {
-	opts := cfg.decoderOptions()
-	if loaded != nil {
-		opts = append(opts, withLoadedSchema(loaded))
-	}
-
-	if fragment == "" {
-		nodes, isGraph := graphNodes(doc.Root)
-
-		entry := doc.Root
-		if isGraph {
-			main, err := selectMain(nodes, doc.BaseURI)
-			if err != nil {
-				return nil, err
-			}
-
-			entry = main
-		}
-
-		return decodeLinked(nodes, entry, opts...)
-	}
-
-	return decodeFragment(doc, fragment, opts...)
 }

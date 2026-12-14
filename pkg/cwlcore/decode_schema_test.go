@@ -95,7 +95,7 @@ func TestLoadFromBytes(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 
-			process, err := Load(t.Context(), fixtureSource(t, tc.fixture), fixturePath(tc.fixture))
+			process, err := testLoader(t).Load(t.Context(), fixtureSource(t, tc.fixture), fixturePath(tc.fixture))
 			if err != nil {
 				t.Fatalf("Load(%s): %v", tc.fixture, err)
 			}
@@ -112,7 +112,7 @@ func TestLoadKeepsExpressionsUnevaluated(t *testing.T) {
 
 	const fixture = "command_line_tool.cwl"
 
-	process, err := Load(t.Context(), fixtureSource(t, fixture), fixturePath(fixture))
+	process, err := testLoader(t).Load(t.Context(), fixtureSource(t, fixture), fixturePath(fixture))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestLoadKeepsExpressionsUnevaluated(t *testing.T) {
 func TestLoadFileSelectsMainFromAGraph(t *testing.T) {
 	t.Parallel()
 
-	process, err := LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl"))
+	process, err := testLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl"))
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestLoadRejectsUnsupportedVersion(t *testing.T) {
 
 	const src = "cwlVersion: draft-3\nclass: CommandLineTool\ninputs: []\noutputs: []\n"
 
-	_, err := Load(t.Context(), []byte(src), "bad.cwl")
+	_, err := testLoader(t).Load(t.Context(), []byte(src), "bad.cwl")
 	if !errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("Load with cwlVersion draft-3 = %v, want ErrUnsupportedVersion", err)
 	}
@@ -179,7 +179,7 @@ func TestLoadFileSelectsAFragment(t *testing.T) {
 		t.Run(tc.fragment, func(t *testing.T) {
 			t.Parallel()
 
-			process, err := LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+tc.fragment)
+			process, err := testLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+tc.fragment)
 			if err != nil {
 				t.Fatalf("LoadFile: %v", err)
 			}
@@ -203,7 +203,7 @@ func TestLoadFileSelectsAFragmentOfASingleProcessDocument(t *testing.T) {
 	// A fragment is not only for graphs: it addresses the root process too,
 	// which is how a reference into a document that turned out not to be
 	// packed still resolves.
-	process, err := LoadFile(t.Context(), fixturePath("plain_tool.cwl")+"#plain")
+	process, err := testLoader(t).LoadFile(t.Context(), fixturePath("plain_tool.cwl")+"#plain")
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestLoadFileSelectsAFragmentOfASingleProcessDocument(t *testing.T) {
 func TestLoadFileRejectsAnUnknownFragment(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+"#nope")
+	_, err := testLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+"#nope")
 	if err == nil {
 		t.Fatal("LoadFile succeeded on a fragment the document does not declare, want an error")
 	}
@@ -234,18 +234,20 @@ func TestLoadDocumentReturnsTheResolvedTree(t *testing.T) {
 
 	const fixture = "graph_fragment_main.cwl"
 
-	doc, err := LoadDocument(t.Context(), fixtureSource(t, fixture), fixturePath(fixture))
+	doc, err := testLoader(t).LoadDocument(t.Context(), fixtureSource(t, fixture), fixturePath(fixture))
 	if err != nil {
 		t.Fatalf("LoadDocument: %v", err)
 	}
 
-	if doc.Root == nil {
+	if doc.Root() == nil {
 		t.Fatal("LoadDocument returned a document with no root")
 	}
 
+	assertEqual(t, "DeclaredVersion()", doc.DeclaredVersion(), CWLVersionV12)
+
 	// The document is what DecodeAll consumes, which is the reason for
 	// exposing it: Decode alone can only reach the graph's entry point.
-	all, err := DecodeAll(doc)
+	all, err := doc.DecodeAll()
 	if err != nil {
 		t.Fatalf("DecodeAll: %v", err)
 	}
@@ -260,12 +262,12 @@ func TestLoadFileDocumentIgnoresAFragment(t *testing.T) {
 
 	// The fragment selects an object inside the document, so it has no
 	// bearing on the document this returns.
-	doc, err := LoadFileDocument(t.Context(), fixturePath("graph_fragment_main.cwl")+"#tool")
+	doc, err := testLoader(t).LoadFileDocument(t.Context(), fixturePath("graph_fragment_main.cwl")+"#tool")
 	if err != nil {
 		t.Fatalf("LoadFileDocument: %v", err)
 	}
 
-	all, err := DecodeAll(doc)
+	all, err := doc.DecodeAll()
 	if err != nil {
 		t.Fatalf("DecodeAll: %v", err)
 	}
@@ -308,7 +310,7 @@ func TestWithValidateOptionsPropagates(t *testing.T) {
 
 	const src = "class: Operation\ncwlVersion: v1.2\ninputs: []\noutputs: []\nbogusField: 42\n"
 
-	_, err := Load(t.Context(), []byte(src), "bogus.cwl", WithValidateOptions(salad.Strict(true)))
+	_, err := testLoader(t, WithValidateOptions(salad.Strict(true))).Load(t.Context(), []byte(src), "bogus.cwl")
 	if err == nil {
 		t.Fatal("Load with WithValidateOptions(salad.Strict(true)) accepted an undeclared field")
 	}
@@ -322,12 +324,12 @@ func TestValidateOptionsAreReachable(t *testing.T) {
 	// caller asks for it to be fatal instead.
 	const src = "class: Operation\ncwlVersion: v1.2\ninputs: []\noutputs: []\nbogusField: 42\n"
 
-	_, err := Load(t.Context(), []byte(src), "bogus.cwl")
+	_, err := testLoader(t).Load(t.Context(), []byte(src), "bogus.cwl")
 	if err != nil {
 		t.Errorf("Load rejected an undeclared field by default: %v", err)
 	}
 
-	_, err = Load(t.Context(), []byte(src), "bogus.cwl", Strict(true))
+	_, err = testLoader(t, Strict(true)).Load(t.Context(), []byte(src), "bogus.cwl")
 	if err == nil {
 		t.Fatal("Load with Strict(true) accepted an undeclared field, want an error")
 	}
@@ -342,12 +344,12 @@ func TestValidateOptionsAreReachable(t *testing.T) {
 	}
 
 	// The option reaches the URI form and the document form too.
-	_, err = LoadDocument(t.Context(), []byte(src), "bogus.cwl", Strict(true))
+	_, err = testLoader(t, Strict(true)).LoadDocument(t.Context(), []byte(src), "bogus.cwl")
 	if err == nil {
 		t.Error("LoadDocument with Strict(true) accepted an undeclared field")
 	}
 
-	_, err = LoadFile(t.Context(), fixturePath("plain_tool.cwl"), Strict(true))
+	_, err = testLoader(t, Strict(true)).LoadFile(t.Context(), fixturePath("plain_tool.cwl"))
 	if err != nil {
 		t.Errorf("LoadFile with Strict(true) rejected a valid document: %v", err)
 	}
@@ -405,8 +407,11 @@ func TestLoadExtensionProcess(t *testing.T) {
 	extSchema := loadExtensionSchema(t)
 	src := fixtureSource(t, "extension_process.cwl")
 
-	process, err := Load(t.Context(), src, fixturePath("extension_process.cwl"),
-		WithExtensionSchema(extSchema), Strict(true))
+	process, err := testLoader(
+		t,
+		WithExtensions(SchemaExtension(extSchema)),
+		Strict(true),
+	).Load(t.Context(), src, fixturePath("extension_process.cwl"))
 	if err != nil {
 		t.Fatalf("Load with extension schema: %v", err)
 	}
@@ -421,32 +426,12 @@ func TestLoadExtensionProcess(t *testing.T) {
 	assertEqual(t, "len(Outputs)", len(raw.Outputs), 1)
 }
 
-func TestLoadRejectsBadExtensionSchema(t *testing.T) {
-	t.Parallel()
-
-	badExt := &salad.LoadedSchema{
-		Schema:    nil,
-		Context:   nil,
-		Loader:    nil,
-		Metadata:  nil,
-		SchemaDoc: nil,
-	}
-
-	src := fixtureSource(t, "extension_process.cwl")
-
-	_, err := Load(t.Context(), src, fixturePath("extension_process.cwl"),
-		WithExtensionSchema(badExt))
-	if err == nil {
-		t.Fatal("Load with a bad extension schema should fail")
-	}
-}
-
 func TestLoadRejectsExtensionWithoutSchema(t *testing.T) {
 	t.Parallel()
 
 	src := fixtureSource(t, "extension_process.cwl")
 
-	_, err := Load(t.Context(), src, fixturePath("extension_process.cwl"), Strict(true))
+	_, err := testLoader(t, Strict(true)).Load(t.Context(), src, fixturePath("extension_process.cwl"))
 	if err == nil {
 		t.Fatal("Load without extension schema accepted an extension class")
 	}
@@ -457,8 +442,11 @@ func TestLoadExtensionWorkflow(t *testing.T) {
 
 	extSchema := loadExtensionSchema(t)
 
-	process, err := LoadFile(t.Context(), fixturePath("extension_workflow.cwl"),
-		WithExtensionSchema(extSchema), Strict(true))
+	process, err := testLoader(
+		t,
+		WithExtensions(SchemaExtension(extSchema)),
+		Strict(true),
+	).LoadFile(t.Context(), fixturePath("extension_workflow.cwl"))
 	if err != nil {
 		t.Fatalf("LoadFile with extension schema: %v", err)
 	}
@@ -484,8 +472,10 @@ func TestLoadExtensionWorkflowClass(t *testing.T) {
 	extSchema := loadExtensionSchema(t)
 	src := fixtureSource(t, "extension_workflow_class.cwl")
 
-	process, err := Load(t.Context(), src, fixturePath("extension_workflow_class.cwl"),
-		WithExtensionSchema(extSchema))
+	process, err := testLoader(
+		t,
+		WithExtensions(SchemaExtension(extSchema)),
+	).Load(t.Context(), src, fixturePath("extension_workflow_class.cwl"))
 	if err != nil {
 		t.Fatalf("Load extension workflow: %v", err)
 	}

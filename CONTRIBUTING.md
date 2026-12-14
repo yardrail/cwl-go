@@ -28,6 +28,10 @@ Dependencies form a strict DAG: `salad` → `cwlcore` → `cwlexec`, enforced by
 `.go-arch-lint.yml`. `salad` stays fully CWL-agnostic and is reusable outside
 CWL, mirroring upstream `schema_salad`.
 
+Processes and documents come only from a `cwlcore.Loader`, so extensions
+travel with every decode. `pkg/cwlcore/api_nocompile_test.go` and
+`pkg/cwlcore/api_shape_test.go` enforce it; see `AGENTS.md`.
+
 ## Building
 
 ```sh

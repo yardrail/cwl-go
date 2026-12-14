@@ -64,33 +64,33 @@ func fieldNode(m *salad.MapNode, key string) salad.Node {
 	return value
 }
 
-// decoder accumulates errors while decoding a salad tree into typed values. Not concurrent-safe.
+// decoder accumulates errors while decoding a salad tree into typed values. Not concurrent-safe. Built
+// only by [Loader.decoder], so every decode runs with its loader's extensions.
 type decoder struct {
 	errs   []*salad.Error
 	causes []error // Sentinels the recorded errors stand for, so callers can test them with errors.Is.
-	loaded *salad.LoadedSchema
-	loop   bool // The load enabled the cwltool:Loop extension; see [WithLoopExtension].
+	// loader produced the decoder; every process decoded is bound to it.
+	loader *Loader
+	// schema answers class lookups (extension classes that extend Workflow); nil answers none.
+	schema *salad.LoadedSchema
+	// declared is the cwlVersion the document declared before upgrade; extensions apply only to v1.2.
+	declared string
 }
 
-type decoderOption func(*decoder)
-
-func withLoadedSchema(ls *salad.LoadedSchema) decoderOption {
-	return func(d *decoder) { d.loaded = ls }
-}
-
-// withLoop makes the decoder lift cwltool:Loop requirements off workflow steps and reject misplaced ones.
-func withLoop() decoderOption {
-	return func(d *decoder) { d.loop = true }
-}
-
-// newDecoder starts one decode run.
-func newDecoder(opts ...decoderOption) *decoder {
-	d := &decoder{errs: make([]*salad.Error, 0), causes: nil, loaded: nil, loop: false}
-	for _, o := range opts {
-		o(d)
+// specs returns the extensions whose hooks apply to this decode: the loader's, unless the document
+// declared a version before v1.2.
+func (d *decoder) specs() []*extensionSpec {
+	if !versionTakesExtensions(d.declared) {
+		return nil
 	}
 
-	return d
+	return d.loader.specs
+}
+
+// versionTakesExtensions reports whether extensions apply to a document that declared version: v1.2, or
+// no version.
+func versionTakesExtensions(version string) bool {
+	return version == "" || version == CWLVersionV12
 }
 
 // failf records a decoding error at loc.

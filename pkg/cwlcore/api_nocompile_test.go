@@ -44,6 +44,7 @@ func TestAPIControlSnippetCompiles(t *testing.T) {
 		cwlcore.WithExtensions(cwlcore.Loop(), cwlcore.SchemaExtension(ls)),
 		cwlcore.Strict(true),
 		cwlcore.WithValidateOptions(salad.Strict(true)),
+		cwlcore.WithFetcher(salad.NewDefaultFetcher()),
 	)
 	if err != nil {
 		return
@@ -74,6 +75,12 @@ func TestAPIControlSnippetCompiles(t *testing.T) {
 	_, _ = loader.Adopt(raw)
 	_, _ = p.Loader().DecodeNode(node)
 	_ = cwlcore.Upgrade(raw, cwlcore.DeclaredVersion(node))
+	_ = loader.Fetcher()
+	_ = salad.NewLoader(salad.DenyFetcher(), salad.WithSkipLinkCheck(true))
+	_, _ = salad.LoadSchema(nil, base)
+	_, _ = salad.LoadExtensionSchema(loader.Fetcher(), base)
+	_, _ = ls.LoadAndValidate(loader.Fetcher(), base)
+	_ = ls.NewLoader(salad.DenyFetcher())
 `)
 
 	errs := typeCheck(t, src)
@@ -92,6 +99,50 @@ type mistake struct {
 
 // mistakes are the snippets TestAPIMistakesDoNotCompile type-checks.
 func mistakes() []mistake {
+	return append(loadMistakes(), fetchMistakes()...)
+}
+
+// fetchMistakes are the ways of loading without choosing a fetcher, or choosing one per call.
+func fetchMistakes() []mistake {
+	return []mistake{
+		{
+			name: "salad loader without a fetcher", body: `_ = salad.NewLoader(salad.WithSkipLinkCheck(true))`,
+			want: "as salad.Fetcher value in argument to salad.NewLoader",
+		},
+		{
+			name: "salad loader with no arguments", body: `_ = salad.NewLoader()`,
+			want: "not enough arguments in call to salad.NewLoader",
+		},
+		{
+			name: "fetcher as a salad loader option",
+			body: `_ = salad.NewLoader(nil, salad.WithFetcher(salad.NewDefaultFetcher()))`,
+			want: "undefined: salad.WithFetcher",
+		},
+		{
+			name: "schema without a fetcher", body: `_, _ = salad.LoadSchema(base)`,
+			want: "not enough arguments in call to salad.LoadSchema",
+		},
+		{
+			name: "extension schema without a fetcher", body: `_, _ = salad.LoadExtensionSchema(base)`,
+			want: "not enough arguments in call to salad.LoadExtensionSchema",
+		},
+		{
+			name: "validate without a fetcher", body: `_, _ = ls.LoadAndValidate(base)`,
+			want: "not enough arguments in call to ls.LoadAndValidate",
+		},
+		{
+			name: "a schema's shared loader", body: `_ = ls.Loader`,
+			want: "ls.Loader undefined",
+		},
+		{
+			name: "a fetcher per call", body: `_, _ = l.LoadFile(ctx, base, salad.NewDefaultFetcher())`,
+			want: "too many arguments in call to l.LoadFile",
+		},
+	}
+}
+
+// loadMistakes are the ways of loading or decoding around a Loader.
+func loadMistakes() []mistake {
 	return []mistake{
 		{name: "decode without a loader", body: `_, _ = cwlcore.Decode(raw)`, want: "undefined: cwlcore.Decode"},
 		{

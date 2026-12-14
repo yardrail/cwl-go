@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // The testdata/loadone fixture documents, named so goconst does not see their literals
@@ -205,7 +206,7 @@ func TestLoadOneValidatesStrictly(t *testing.T) {
 
 	const doc = "undeclared.cwl"
 
-	lenient, err := cwlcore.NewLoader()
+	lenient, err := cwlcore.NewLoader(cwlcore.WithFetcher(salad.NewDefaultFetcher()))
 	if err != nil {
 		t.Fatalf("NewLoader: %v", err)
 	}

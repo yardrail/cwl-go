@@ -11,6 +11,7 @@ import (
 
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
 	"github.com/yardrail/cwl-go/pkg/cwlexec"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // runFixture resolves a document under testdata/run.
@@ -194,7 +195,7 @@ func TestOutputObjectRendersNullsExplicitly(t *testing.T) {
 func strictLoad(t *testing.T, path string) (cwlcore.Process, error) {
 	t.Helper()
 
-	loader, err := cwlcore.NewLoader(cwlcore.Strict(true))
+	loader, err := cwlcore.NewLoader(cwlcore.Strict(true), cwlcore.WithFetcher(salad.NewDefaultFetcher()))
 	if err != nil {
 		t.Fatalf("NewLoader: %v", err)
 	}

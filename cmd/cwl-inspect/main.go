@@ -11,6 +11,7 @@ import (
 
 	"github.com/yardrail/cwl-go/cmd/internal/cwlcli"
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // toolName is how the tool names itself in its usage and version output.
@@ -99,13 +100,15 @@ type config struct {
 	help bool
 }
 
-// loader builds the loader the command line asks for: the enable-ext flag enables cwltool:Loop.
+// loader builds the loader the command line asks for: it reads file:// and http(s)://, and the
+// enable-ext flag enables cwltool:Loop.
 func (c *config) loader() (*cwlcore.Loader, error) {
-	if !c.enableExt {
-		return cwlcore.NewLoader()
+	opts := []cwlcore.LoaderOption{cwlcore.WithFetcher(salad.NewDefaultFetcher())}
+	if c.enableExt {
+		opts = append(opts, cwlcore.WithExtensions(cwlcore.Loop()))
 	}
 
-	return cwlcore.NewLoader(cwlcore.WithExtensions(cwlcore.Loop()))
+	return cwlcore.NewLoader(opts...)
 }
 
 // parseFlags reads args into a config.

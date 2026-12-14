@@ -89,9 +89,9 @@ func run(ctx context.Context, c *corpus, docs []string, m manifest) *sweep {
 	return tally(c, results)
 }
 
-// strictLoader is the one strict loader every sweep worker shares.
+// strictLoader is the one strict loader every sweep worker shares. It reads the corpus from disk.
 var strictLoader = sync.OnceValues(func() (*cwlcore.Loader, error) {
-	return cwlcore.NewLoader(cwlcore.Strict(true))
+	return cwlcore.NewLoader(cwlcore.Strict(true), cwlcore.WithFetcher(salad.NewDefaultFetcher()))
 })
 
 // loadOne loads a single document and pairs the outcome with its manifest entry.

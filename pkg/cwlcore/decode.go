@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/yardrail/cwl-go/pkg/salad"
 )
@@ -44,35 +43,33 @@ func invalidDocument(baseURI, version string, invalid error) error {
 	return salad.Errorf(where, "%s %s", heading, invalid)
 }
 
-// documentFetcher is the process-wide fetcher for instance documents.
-var documentFetcher = sync.OnceValue(func() salad.Fetcher { return salad.NewDefaultFetcher() })
-
-// fetchDocument resolves a document reference and returns the absolute URL and raw bytes.
-func fetchDocument(ref string) (_ string, _ []byte, _ error) {
-	fetcher := documentFetcher()
-
-	url, err := fetcher.Normalize("", ref)
+// fetch resolves a document reference and returns the absolute URL and raw bytes, through the loader's
+// fetcher.
+func (l *Loader) fetch(ref string) (_ string, _ []byte, _ error) {
+	url, err := l.fetcher.Normalize("", ref)
 	if err != nil {
-		return "", nil, salad.Errorf(
+		return "", nil, salad.Wrapf(
 			salad.SourceLine{
 				File:  "",
 				Start: salad.Position{Line: 0, Column: 0, Offset: 0},
 				End:   salad.Position{Line: 0, Column: 0, Offset: 0},
 			},
+			err,
 			"cannot resolve document reference %q: %s",
 			ref,
 			err,
 		)
 	}
 
-	src, err := fetcher.FetchText(url)
+	src, err := l.fetcher.FetchText(url)
 	if err != nil {
-		return url, nil, salad.Errorf(
+		return url, nil, salad.Wrapf(
 			salad.SourceLine{
 				File:  url,
 				Start: salad.Position{Line: 0, Column: 0, Offset: 0},
 				End:   salad.Position{Line: 0, Column: 0, Offset: 0},
 			},
+			err,
 			"cannot fetch %s: %s",
 			url,
 			err,

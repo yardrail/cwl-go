@@ -15,6 +15,7 @@ import (
 	"github.com/yardrail/cwl-go/cmd/internal/cwlcli"
 	"github.com/yardrail/cwl-go/pkg/cwlcore"
 	"github.com/yardrail/cwl-go/pkg/cwlexec"
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // reportIndent indents error tree lines under the document heading.
@@ -168,9 +169,10 @@ func (c *config) execConfig(stderr io.Writer) (*cwlexec.Config, error) {
 	}, nil
 }
 
-// loader builds the loader the command line asks for: strict, with cwltool:Loop under -enable-ext.
+// loader builds the loader the command line asks for: strict, reading file:// and http(s)://, with
+// cwltool:Loop under -enable-ext.
 func (c *config) loader() (*cwlcore.Loader, error) {
-	opts := []cwlcore.LoaderOption{cwlcore.Strict(true)}
+	opts := []cwlcore.LoaderOption{cwlcore.Strict(true), cwlcore.WithFetcher(salad.NewDefaultFetcher())}
 	if c.enableExt {
 		opts = append(opts, cwlcore.WithExtensions(cwlcore.Loop()))
 	}

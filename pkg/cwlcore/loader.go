@@ -16,6 +16,8 @@ import (
 type loaderConfig struct {
 	exts         []Extension
 	validateOpts []salad.ValidateOption
+	fetcher      salad.Fetcher
+	fetcherSet   bool
 }
 
 // LoaderOption configures a [Loader].
@@ -37,6 +39,17 @@ func WithValidateOptions(opts ...salad.ValidateOption) LoaderOption {
 	}
 }
 
+// WithFetcher sets the fetcher a [Loader] reads every document through: the target of LoadFile and
+// LoadFileDocument, $import and $include, external run: targets, and the existence checks of link
+// validation. Without it the loader fetches nothing: any of those fails wrapping [salad.ErrFetchDenied],
+// while a self-contained document still loads. Pass [salad.NewDefaultFetcher] for file:// and http(s)://
+// access. A nil fetcher is [ErrInvalidOption]; the last WithFetcher wins.
+func WithFetcher(f salad.Fetcher) LoaderOption {
+	return func(c *loaderConfig) {
+		c.fetcher, c.fetcherSet = f, true
+	}
+}
+
 // Strict is shorthand for WithValidateOptions(salad.Strict(strict)).
 func Strict(strict bool) LoaderOption {
 	return WithValidateOptions(salad.Strict(strict))
@@ -44,7 +57,7 @@ func Strict(strict bool) LoaderOption {
 
 // Errors a [Loader] and a [Document] report about themselves rather than about a document.
 var (
-	// ErrInvalidOption reports a nil [LoaderOption].
+	// ErrInvalidOption reports a nil [LoaderOption], or a nil fetcher given to [WithFetcher].
 	ErrInvalidOption = errors.New("invalid loader option")
 	// ErrUnbuiltLoader reports a Loader that [NewLoader] did not build (a zero value).
 	ErrUnbuiltLoader = errors.New("the loader was not built with NewLoader")
@@ -53,9 +66,12 @@ var (
 		"Loader.LoadFileDocument or Loader.Adopt")
 )
 
-// Loader loads and decodes CWL documents with one fixed set of extensions and validation options, so
-// every process and [Document] it produces carries the same settings. A Loader is immutable and safe for
-// concurrent use; build one with [NewLoader] and reuse it.
+// Loader loads and decodes CWL documents with one fixed set of extensions, validation options and
+// fetcher, so every process and [Document] it produces carries the same settings. A Loader is immutable
+// and safe for concurrent use; build one with [NewLoader] and reuse it.
+//
+// Every document a Loader reads goes through its fetcher ([WithFetcher]); without one it reads nothing.
+// Decoding ([Loader.Adopt], [Loader.DecodeNode], [Document.Decode]) never fetches.
 //
 // Extensions apply to documents declaring CWL v1.2 (or no version). A document declaring v1.0 or v1.1 is
 // validated against that version's own schema, with no extension merged in, and decoded with no
@@ -67,6 +83,8 @@ type Loader struct {
 	exts []Extension
 	// validateOpts are passed to the schema validator on every load.
 	validateOpts []salad.ValidateOption
+	// fetcher reads every document the loader loads. Never nil.
+	fetcher salad.Fetcher
 	// v12 merges the extensions into the CWL v1.2 schema, once.
 	v12 func() (*salad.LoadedSchema, error)
 }
@@ -74,7 +92,7 @@ type Loader struct {
 // NewLoader builds a loader. It merges the enabled extensions into the CWL v1.2 schema before
 // returning, so an extension schema that does not merge fails here, wrapping [ErrInvalidExtension].
 func NewLoader(opts ...LoaderOption) (*Loader, error) {
-	cfg := &loaderConfig{exts: nil, validateOpts: nil}
+	cfg := &loaderConfig{exts: nil, validateOpts: nil, fetcher: salad.DenyFetcher(), fetcherSet: false}
 
 	for i, o := range opts {
 		if o == nil {
@@ -84,12 +102,16 @@ func NewLoader(opts ...LoaderOption) (*Loader, error) {
 		o(cfg)
 	}
 
+	if cfg.fetcherSet && cfg.fetcher == nil {
+		return nil, fmt.Errorf("%w: WithFetcher was given a nil fetcher", ErrInvalidOption)
+	}
+
 	specs, named, err := orderExtensions(cfg.exts)
 	if err != nil {
 		return nil, err
 	}
 
-	l := buildLoader(specs, named, cfg.validateOpts)
+	l := buildLoader(specs, named, cfg.validateOpts, cfg.fetcher)
 
 	_, err = l.Schema(CWLVersionV12)
 	if err != nil {
@@ -99,9 +121,12 @@ func NewLoader(opts ...LoaderOption) (*Loader, error) {
 	return l, nil
 }
 
-// buildLoader assembles a loader from ordered, de-duplicated extensions, without merging any schema.
-func buildLoader(specs []*extensionSpec, named []Extension, validateOpts []salad.ValidateOption) *Loader {
-	l := &Loader{specs: specs, exts: named, validateOpts: validateOpts, v12: nil}
+// buildLoader assembles a loader from ordered, de-duplicated extensions and the fetcher it reads documents
+// through, without merging any schema.
+func buildLoader(
+	specs []*extensionSpec, named []Extension, validateOpts []salad.ValidateOption, fetcher salad.Fetcher,
+) *Loader {
+	l := &Loader{specs: specs, exts: named, validateOpts: validateOpts, fetcher: fetcher, v12: nil}
 	l.v12 = sync.OnceValues(l.mergeV12)
 
 	return l
@@ -184,6 +209,17 @@ func (l *Loader) Extensions() []Extension {
 	return slices.Clone(l.exts)
 }
 
+// Fetcher returns the fetcher the loader reads documents through: the one given to [WithFetcher], or
+// [salad.DenyFetcher]. Never nil: a Loader that [NewLoader] did not build (or a nil one) reports
+// salad.DenyFetcher too.
+func (l *Loader) Fetcher() salad.Fetcher {
+	if l == nil || l.fetcher == nil {
+		return salad.DenyFetcher()
+	}
+
+	return l.fetcher
+}
+
 // Load parses, validates, upgrades and decodes src into a typed process, following external run
 // references. For a $graph document it returns the "#main" process. baseURI is the resolution base for
 // relative references. A nil error guarantees a non-nil process.
@@ -237,7 +273,7 @@ func (l *Loader) LoadFileDocument(ctx context.Context, uri string) (*Document, e
 		return nil, err
 	}
 
-	url, src, err := fetchDocument(documentPart(uri))
+	url, src, err := l.fetch(documentPart(uri))
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +371,7 @@ func (l *Loader) resolve(parsed salad.Node, baseURI string) (*Document, error) {
 		return nil, err
 	}
 
-	doc, err := loaded.NewLoader(documentFetcher()).LoadNode(parsed, baseURI)
+	doc, err := loaded.NewLoader(l.fetcher).LoadNode(parsed, baseURI)
 	if err != nil {
 		return nil, err
 	}
@@ -406,12 +442,12 @@ func mergeBuiltins(builtins []*extensionSpec) (*salad.LoadedSchema, error) {
 	return loaded, nil
 }
 
-// baseLoader is the loader with no extensions and default validation. Its v1.2 schema is the memoized
-// embedded one. It decodes type references (which no extension affects) and stands behind processes
-// built in code. Only [ProcessBase.Loader] and the SchemaDefRequirement resolver may use it; a test
-// enforces that.
+// baseLoader is the loader with no extensions, default validation and no fetching. Its v1.2 schema is the
+// memoized embedded one. It decodes type references (which no extension affects) and stands behind
+// processes built in code, which therefore cannot load anything through their Loader. Only
+// [ProcessBase.Loader] and the SchemaDefRequirement resolver may use it; a test enforces that.
 var baseLoader = sync.OnceValue(func() *Loader {
-	return buildLoader(nil, nil, nil)
+	return buildLoader(nil, nil, nil, salad.DenyFetcher())
 })
 
 // errNoDocument reports a nil document, or one with no root, handed to [Loader.Adopt].

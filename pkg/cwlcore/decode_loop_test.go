@@ -632,7 +632,7 @@ steps:
 	writeFixture(t, filepath.Join(dir, "child.cwl"), child)
 	writeFixture(t, filepath.Join(dir, "parent.cwl"), parent)
 
-	process, err := testLoader(
+	process, err := fileLoader(
 		t,
 		WithExtensions(Loop()),
 		Strict(true),

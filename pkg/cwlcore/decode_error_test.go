@@ -465,7 +465,7 @@ func TestLoadRejectsUnparseableSource(t *testing.T) {
 func TestLoadFileRejectsAMissingDocument(t *testing.T) {
 	t.Parallel()
 
-	_, err := testLoader(t).LoadFile(t.Context(), "testdata/decode/no-such-file.cwl")
+	_, err := fileLoader(t).LoadFile(t.Context(), "testdata/decode/no-such-file.cwl")
 	if err == nil {
 		t.Error("LoadFile succeeded on a missing document, want an error")
 	}
@@ -479,7 +479,7 @@ func TestLoadFileRejectsAMissingDocument(t *testing.T) {
 func TestLoadFileRejectsUnparseableSource(t *testing.T) {
 	t.Parallel()
 
-	_, err := testLoader(t).LoadFile(t.Context(), fixturePath("unparseable.cwl"))
+	_, err := fileLoader(t).LoadFile(t.Context(), fixturePath("unparseable.cwl"))
 	if err == nil {
 		t.Error("LoadFile succeeded on unparseable YAML, want an error")
 	}
@@ -509,7 +509,7 @@ func TestInvalidDocumentFallsBackForANonSaladError(t *testing.T) {
 func TestLoadFileReportsAnUnresolvableDocumentReference(t *testing.T) {
 	t.Parallel()
 
-	_, err := testLoader(t).LoadFile(t.Context(), "#main")
+	_, err := fileLoader(t).LoadFile(t.Context(), "#main")
 	if err == nil {
 		t.Fatal("LoadFile(#main) succeeded, want an error resolving the empty document reference")
 	}

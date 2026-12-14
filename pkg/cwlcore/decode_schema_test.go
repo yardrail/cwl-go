@@ -140,7 +140,7 @@ func TestLoadKeepsExpressionsUnevaluated(t *testing.T) {
 func TestLoadFileSelectsMainFromAGraph(t *testing.T) {
 	t.Parallel()
 
-	process, err := testLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl"))
+	process, err := fileLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl"))
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestLoadFileSelectsAFragment(t *testing.T) {
 		t.Run(tc.fragment, func(t *testing.T) {
 			t.Parallel()
 
-			process, err := testLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+tc.fragment)
+			process, err := fileLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+tc.fragment)
 			if err != nil {
 				t.Fatalf("LoadFile: %v", err)
 			}
@@ -203,7 +203,7 @@ func TestLoadFileSelectsAFragmentOfASingleProcessDocument(t *testing.T) {
 	// A fragment is not only for graphs: it addresses the root process too,
 	// which is how a reference into a document that turned out not to be
 	// packed still resolves.
-	process, err := testLoader(t).LoadFile(t.Context(), fixturePath("plain_tool.cwl")+"#plain")
+	process, err := fileLoader(t).LoadFile(t.Context(), fixturePath("plain_tool.cwl")+"#plain")
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestLoadFileSelectsAFragmentOfASingleProcessDocument(t *testing.T) {
 func TestLoadFileRejectsAnUnknownFragment(t *testing.T) {
 	t.Parallel()
 
-	_, err := testLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+"#nope")
+	_, err := fileLoader(t).LoadFile(t.Context(), fixturePath("graph_fragment_main.cwl")+"#nope")
 	if err == nil {
 		t.Fatal("LoadFile succeeded on a fragment the document does not declare, want an error")
 	}
@@ -262,7 +262,7 @@ func TestLoadFileDocumentIgnoresAFragment(t *testing.T) {
 
 	// The fragment selects an object inside the document, so it has no
 	// bearing on the document this returns.
-	doc, err := testLoader(t).LoadFileDocument(t.Context(), fixturePath("graph_fragment_main.cwl")+"#tool")
+	doc, err := fileLoader(t).LoadFileDocument(t.Context(), fixturePath("graph_fragment_main.cwl")+"#tool")
 	if err != nil {
 		t.Fatalf("LoadFileDocument: %v", err)
 	}
@@ -324,12 +324,12 @@ func TestValidateOptionsAreReachable(t *testing.T) {
 	// caller asks for it to be fatal instead.
 	const src = "class: Operation\ncwlVersion: v1.2\ninputs: []\noutputs: []\nbogusField: 42\n"
 
-	_, err := testLoader(t).Load(t.Context(), []byte(src), "bogus.cwl")
+	_, err := fileLoader(t).Load(t.Context(), []byte(src), "bogus.cwl")
 	if err != nil {
 		t.Errorf("Load rejected an undeclared field by default: %v", err)
 	}
 
-	_, err = testLoader(t, Strict(true)).Load(t.Context(), []byte(src), "bogus.cwl")
+	_, err = fileLoader(t, Strict(true)).Load(t.Context(), []byte(src), "bogus.cwl")
 	if err == nil {
 		t.Fatal("Load with Strict(true) accepted an undeclared field, want an error")
 	}
@@ -344,12 +344,12 @@ func TestValidateOptionsAreReachable(t *testing.T) {
 	}
 
 	// The option reaches the URI form and the document form too.
-	_, err = testLoader(t, Strict(true)).LoadDocument(t.Context(), []byte(src), "bogus.cwl")
+	_, err = fileLoader(t, Strict(true)).LoadDocument(t.Context(), []byte(src), "bogus.cwl")
 	if err == nil {
 		t.Error("LoadDocument with Strict(true) accepted an undeclared field")
 	}
 
-	_, err = testLoader(t, Strict(true)).LoadFile(t.Context(), fixturePath("plain_tool.cwl"))
+	_, err = fileLoader(t, Strict(true)).LoadFile(t.Context(), fixturePath("plain_tool.cwl"))
 	if err != nil {
 		t.Errorf("LoadFile with Strict(true) rejected a valid document: %v", err)
 	}
@@ -442,7 +442,7 @@ func TestLoadExtensionWorkflow(t *testing.T) {
 
 	extSchema := loadExtensionSchema(t)
 
-	process, err := testLoader(
+	process, err := fileLoader(
 		t,
 		WithExtensions(SchemaExtension(extSchema)),
 		Strict(true),

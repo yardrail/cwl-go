@@ -35,12 +35,24 @@ func parseDoc(t *testing.T, name, src string) *salad.Document {
 	return &salad.Document{Root: root, BaseURI: name}
 }
 
+// adopt binds a parsed document to a loader with no extensions.
+func adopt(t *testing.T, doc *salad.Document) *Document {
+	t.Helper()
+
+	adopted, err := testLoader(t).Adopt(doc)
+	if err != nil {
+		t.Fatalf("Adopt(%s): %v", doc.BaseURI, err)
+	}
+
+	return adopted
+}
+
 // decodeFixture decodes a fixture and fails the test if decoding does not
 // succeed.
 func decodeFixture(t *testing.T, name string) Process {
 	t.Helper()
 
-	process, err := Decode(fixtureDoc(t, name))
+	process, err := adopt(t, fixtureDoc(t, name)).Decode()
 	if err != nil {
 		t.Fatalf("Decode(%s): %v", name, err)
 	}
@@ -53,7 +65,7 @@ func decodeFixture(t *testing.T, name string) Process {
 func decodeSource(t *testing.T, src string) Process {
 	t.Helper()
 
-	process, err := Decode(parseDoc(t, "inline.cwl", src))
+	process, err := adopt(t, parseDoc(t, "inline.cwl", src)).Decode()
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
@@ -465,7 +477,7 @@ func TestDecodeGraphSelectsMain(t *testing.T) {
 func TestDecodeGraphWithoutMainFails(t *testing.T) {
 	t.Parallel()
 
-	_, err := Decode(fixtureDoc(t, "graph_no_main.cwl"))
+	_, err := adopt(t, fixtureDoc(t, "graph_no_main.cwl")).Decode()
 	if err == nil {
 		t.Fatal("Decode succeeded, want an error naming the missing entry point")
 	}
@@ -480,7 +492,7 @@ func TestDecodeGraphWithoutMainFails(t *testing.T) {
 func TestDecodeAllKeysEveryProcess(t *testing.T) {
 	t.Parallel()
 
-	all, err := DecodeAll(fixtureDoc(t, "graph_fragment_main.cwl"))
+	all, err := adopt(t, fixtureDoc(t, "graph_fragment_main.cwl")).DecodeAll()
 	if err != nil {
 		t.Fatalf("DecodeAll: %v", err)
 	}
@@ -505,7 +517,7 @@ func TestDecodeAllKeysEveryProcess(t *testing.T) {
 func TestDecodeAllOnSingleProcessDocument(t *testing.T) {
 	t.Parallel()
 
-	all, err := DecodeAll(fixtureDoc(t, "operation.cwl"))
+	all, err := adopt(t, fixtureDoc(t, "operation.cwl")).DecodeAll()
 	if err != nil {
 		t.Fatalf("DecodeAll: %v", err)
 	}
@@ -525,20 +537,6 @@ func keysOf(all map[string]Process) []string {
 	}
 
 	return keys
-}
-
-func TestDecodeNilDocument(t *testing.T) {
-	t.Parallel()
-
-	_, err := Decode(nil)
-	if err == nil {
-		t.Error("Decode(nil) succeeded, want an error")
-	}
-
-	_, err = DecodeAll(nil)
-	if err == nil {
-		t.Error("DecodeAll(nil) succeeded, want an error")
-	}
 }
 
 func TestDecodeBlankNodeIDIsDeterministic(t *testing.T) {
@@ -663,7 +661,7 @@ func TestDecodeErrorsCarrySourceLines(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := Decode(parseDoc(t, "bad.cwl", tc.src))
+			_, err := adopt(t, parseDoc(t, "bad.cwl", tc.src)).Decode()
 			if err == nil {
 				t.Fatal("Decode succeeded, want an error")
 			}
@@ -705,7 +703,7 @@ outputs:
     streamable: "yes"
 `
 
-	_, err := Decode(parseDoc(t, "bad.cwl", src))
+	_, err := adopt(t, parseDoc(t, "bad.cwl", src)).Decode()
 	if err == nil {
 		t.Fatal("Decode succeeded, want an error")
 	}
@@ -730,7 +728,7 @@ func TestDecodeNodeDecodesOneProcess(t *testing.T) {
 
 	node := parseDoc(t, "tool.cwl", "class: Operation\ncwlVersion: v1.2\ninputs: []\noutputs: []\n").Root
 
-	process, err := DecodeNode(node)
+	process, err := testLoader(t).DecodeNode(node)
 	if err != nil {
 		t.Fatalf("DecodeNode: %v", err)
 	}
@@ -741,7 +739,7 @@ func TestDecodeNodeDecodesOneProcess(t *testing.T) {
 func TestDecodeNodeRejectsNonMapping(t *testing.T) {
 	t.Parallel()
 
-	_, err := DecodeNode(salad.NewStringNode(salad.SourceLine{}, "not a process"))
+	_, err := testLoader(t).DecodeNode(salad.NewStringNode(salad.SourceLine{}, "not a process"))
 	if err == nil {
 		t.Error("DecodeNode succeeded on a scalar, want an error")
 	}
@@ -753,12 +751,12 @@ func TestLoadRejectsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := Load(ctx, []byte("class: Operation\n"), "in.cwl")
+	_, err := testLoader(t).Load(ctx, []byte("class: Operation\n"), "in.cwl")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Load with a canceled context returned %v, want context.Canceled", err)
 	}
 
-	_, err = LoadFile(ctx, "in.cwl")
+	_, err = testLoader(t).LoadFile(ctx, "in.cwl")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("LoadFile with a canceled context returned %v, want context.Canceled", err)
 	}

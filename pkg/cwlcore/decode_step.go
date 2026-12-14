@@ -18,7 +18,7 @@ const (
 // workflowStep decodes one step of a Workflow.
 func (d *decoder) workflowStep(node salad.Node) WorkflowStep {
 	m := d.mapping(node, "a workflow step")
-	requirements, loop, at := d.stepRequirements(m)
+	requirements, lifted := d.stepRequirements(m)
 
 	step := WorkflowStep{
 		Run:           d.stepRun(m),
@@ -32,14 +32,49 @@ func (d *decoder) workflowStep(node salad.Node) WorkflowStep {
 		Requirements:  requirements,
 		Hints:         d.hints(m, keyHints),
 		Scatter:       d.textList(m, keyScatter),
-		Loop:          loop,
+		Loop:          lifted.loop,
 	}
 
-	if loop != nil {
-		d.checkLiftedLoop(&step, at)
+	for _, spec := range d.specs() {
+		if spec.checkStep != nil {
+			spec.checkStep(d, &step, &lifted)
+		}
 	}
 
 	return step
+}
+
+// stepRequirements decodes a step's requirements, letting the loader's extensions lift entries off the
+// step (a cwltool:Loop becomes [WorkflowStep.Loop]). It returns the remaining requirements and what was
+// lifted.
+func (d *decoder) stepRequirements(m *salad.MapNode) ([]ProcessRequirement, stepLift) {
+	lifted := stepLift{loop: nil, loopAt: nil}
+
+	items := d.listItems(m, keyRequirements, keyClass, "")
+	if items == nil {
+		return nil, lifted
+	}
+
+	requirements := make([]ProcessRequirement, 0, len(items))
+
+	for _, item := range items {
+		if !d.liftStepRequirement(&lifted, item) {
+			requirements = append(requirements, d.requirement(item))
+		}
+	}
+
+	return requirements, lifted
+}
+
+// liftStepRequirement offers one step requirement to each extension, reporting whether one took it.
+func (d *decoder) liftStepRequirement(lifted *stepLift, item salad.Node) bool {
+	for _, spec := range d.specs() {
+		if spec.liftStepRequirement != nil && spec.liftStepRequirement(d, lifted, item) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // stepRun decodes a step's run field (string reference or inline process).

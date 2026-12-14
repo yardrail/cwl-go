@@ -197,3 +197,25 @@ func requireCorpus(t *testing.T) *corpus {
 
 	return c
 }
+
+// TestLoadOneValidatesStrictly checks that the sweep loads strictly: a document with an undeclared field,
+// which a lenient loader accepts, fails the load.
+func TestLoadOneValidatesStrictly(t *testing.T) {
+	t.Parallel()
+
+	const doc = "undeclared.cwl"
+
+	lenient, err := cwlcore.NewLoader()
+	if err != nil {
+		t.Fatalf("NewLoader: %v", err)
+	}
+
+	_, err = lenient.LoadFile(t.Context(), loadOneFixtureCorpus.root+"/"+doc)
+	if err != nil {
+		t.Fatalf("a lenient loader refused %s: %v", doc, err)
+	}
+
+	if got := loadOne(t.Context(), loadOneFixtureCorpus, doc, manifest{}); got.ok() {
+		t.Errorf("loadOne(%s) accepted an undeclared field", doc)
+	}
+}

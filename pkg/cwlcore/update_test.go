@@ -187,7 +187,7 @@ func TestSchemaMemoIsPerVersion(t *testing.T) {
 func TestV10DocumentValidatesAsV10AndLoads(t *testing.T) {
 	t.Parallel()
 
-	process, err := Load(t.Context(), []byte(toolV10), "file:///tools/tool-v10.cwl", Strict(true))
+	process, err := testLoader(t, Strict(true)).Load(t.Context(), []byte(toolV10), "file:///tools/tool-v10.cwl")
 	if err != nil {
 		t.Fatalf("loading a v1.0 document: %v", explain(err))
 	}
@@ -242,12 +242,12 @@ func TestV12SyntaxInAnOlderDocumentIsRejected(t *testing.T) {
 			v12 := strings.Replace(tc.src, "cwlVersion: v1.0", "cwlVersion: v1.2", 1)
 			v12 = strings.Replace(v12, "cwlVersion: v1.1", "cwlVersion: v1.2", 1)
 
-			_, err := Load(t.Context(), []byte(v12), "file:///tools/control.cwl", Strict(true))
+			_, err := testLoader(t, Strict(true)).Load(t.Context(), []byte(v12), "file:///tools/control.cwl")
 			if err != nil {
 				t.Fatalf("the same document declaring v1.2 must be valid, got: %v", explain(err))
 			}
 
-			_, err = Load(t.Context(), []byte(tc.src), "file:///tools/subject.cwl", Strict(true))
+			_, err = testLoader(t, Strict(true)).Load(t.Context(), []byte(tc.src), "file:///tools/subject.cwl")
 			if err == nil {
 				t.Fatal("the document loaded, want it rejected against its declared version")
 			}
@@ -687,7 +687,7 @@ outputs: []
 func TestLoadFileDocumentReportsAnUnfetchableReference(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadFileDocument(t.Context(), "no-such-document.cwl")
+	_, err := testLoader(t).LoadFileDocument(t.Context(), "no-such-document.cwl")
 	if err == nil {
 		t.Fatal("LoadFileDocument succeeded on a document that does not exist")
 	}

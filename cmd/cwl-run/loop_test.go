@@ -64,3 +64,18 @@ func TestRunMaxLoopIterationsReachesTheRun(t *testing.T) {
 		})
 	}
 }
+
+// TestRunRefusesALoopInAnOlderDocument checks that cwl-run, which loads strictly, refuses a loop requirement
+// in a v1.0 document with and without -enable-ext rather than running the step once.
+func TestRunRefusesALoopInAnOlderDocument(t *testing.T) {
+	t.Parallel()
+
+	older := fixture("loop_v1_0.cwl")
+
+	for _, args := range [][]string{{older, fixture(loopJob)}, {flagExt, older, fixture(loopJob)}} {
+		got := exerciseIn(t, t.TempDir(), args...)
+		if got.err == nil {
+			t.Errorf("run %v accepted a loop in a v1.0 document:\n%s", args, got.stdout)
+		}
+	}
+}

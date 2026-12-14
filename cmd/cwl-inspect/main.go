@@ -66,7 +66,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%w: no document to inspect", errUsage)
 	}
 
-	value, err := cfg.stage.Inspect(cfg.document, cfg.loadOptions()...)
+	loader, err := cfg.loader()
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %s\n", toolName, cwlcli.Explain(err))
+
+		return err
+	}
+
+	value, err := cfg.stage.Inspect(cfg.document, loader)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %s\n", cfg.document, cwlcli.Explain(err))
 
@@ -92,13 +99,13 @@ type config struct {
 	help bool
 }
 
-// loadOptions maps the enable-ext flag to loader options.
-func (c *config) loadOptions() []cwlcore.LoadOption {
+// loader builds the loader the command line asks for: the enable-ext flag enables cwltool:Loop.
+func (c *config) loader() (*cwlcore.Loader, error) {
 	if !c.enableExt {
-		return nil
+		return cwlcore.NewLoader()
 	}
 
-	return []cwlcore.LoadOption{cwlcore.WithLoopExtension()}
+	return cwlcore.NewLoader(cwlcore.WithExtensions(cwlcore.Loop()))
 }
 
 // parseFlags reads args into a config.

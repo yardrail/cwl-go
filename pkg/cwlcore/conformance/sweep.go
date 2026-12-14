@@ -89,9 +89,21 @@ func run(ctx context.Context, c *corpus, docs []string, m manifest) *sweep {
 	return tally(c, results)
 }
 
+// strictLoader is the one strict loader every sweep worker shares.
+var strictLoader = sync.OnceValues(func() (*cwlcore.Loader, error) {
+	return cwlcore.NewLoader(cwlcore.Strict(true))
+})
+
 // loadOne loads a single document and pairs the outcome with its manifest entry.
 func loadOne(ctx context.Context, c *corpus, rel string, m manifest) docResult {
 	out := docResult{path: rel, err: nil, entry: m[rel], graphOnly: false}
+
+	loader, err := strictLoader()
+	if err != nil {
+		out.err = err
+
+		return out
+	}
 
 	abs, err := filepath.Abs(filepath.Join(c.root, filepath.FromSlash(rel)))
 	if err != nil {
@@ -100,13 +112,13 @@ func loadOne(ctx context.Context, c *corpus, rel string, m manifest) docResult {
 		return out
 	}
 
-	_, err = cwlcore.LoadFile(ctx, abs, cwlcore.Strict(true))
+	_, err = loader.LoadFile(ctx, abs)
 	if err == nil {
 		return out
 	}
 
 	out.err = err
-	if decodeWholeGraph(ctx, abs) {
+	if decodeWholeGraph(ctx, loader, abs) {
 		out.err = nil
 		out.graphOnly = true
 	}
@@ -115,18 +127,18 @@ func loadOne(ctx context.Context, c *corpus, rel string, m manifest) docResult {
 }
 
 // decodeWholeGraph retries a failed load via DecodeAll for $graph documents without #main.
-func decodeWholeGraph(ctx context.Context, abs string) bool {
-	doc, err := cwlcore.LoadFileDocument(ctx, abs, cwlcore.Strict(true))
+func decodeWholeGraph(ctx context.Context, loader *cwlcore.Loader, abs string) bool {
+	doc, err := loader.LoadFileDocument(ctx, abs)
 	if err != nil {
 		return false
 	}
 
-	_, isGraph := salad.AsSeq(doc.Root)
+	_, isGraph := salad.AsSeq(doc.Root())
 	if !isGraph {
 		return false
 	}
 
-	_, err = cwlcore.DecodeAll(doc)
+	_, err = doc.DecodeAll()
 
 	return err == nil
 }

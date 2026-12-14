@@ -21,8 +21,8 @@ vocabulary, so it can be imported by anything that needs to work with CWL.
 - **`cwltool:Loop` extension (opt-in)** — repeat a workflow step until
   `loopWhen` is false, with `loop`, `loopSource`/`valueFrom` and
   `outputMethod: last | all`, on CWL v1.2 documents. Enable with `-enable-ext`
-  on the CLIs or `cwlcore.WithLoopExtension()` in code. The CWL v1.3 `loop`
-  field is not supported yet.
+  on the CLIs or `cwlcore.NewLoader(cwlcore.WithExtensions(cwlcore.Loop()))`
+  in code. The CWL v1.3 `loop` field is not supported yet.
 - **Suspension and resume** — durable workflow execution with serializable run
   state; a step that suspends inside a subworkflow, scatter or loop is listed
   by its full path and resumed by it
@@ -44,6 +44,30 @@ go install github.com/yardrail/cwl-go/cmd/cwl-inspect@latest
 ```sh
 go get github.com/yardrail/cwl-go
 ```
+
+Every document is loaded through a `cwlcore.Loader`, which fixes the
+extensions and validation options for everything it loads and decodes:
+
+```go
+loader, err := cwlcore.NewLoader(
+	cwlcore.WithExtensions(cwlcore.Loop()), // optional: cwltool:Loop
+	cwlcore.Strict(true),
+)
+if err != nil {
+	return err
+}
+
+process, err := loader.LoadFile(ctx, "workflow.cwl")
+if err != nil {
+	return err
+}
+
+runner, err := cwlexec.NewRunner(ctx, process, registry, cfg)
+// ...
+```
+
+Host-defined classes described by a Schema Salad schema (on CWL v1.2 documents) are enabled with
+`cwlcore.SchemaExtension(schema)` in the same `WithExtensions` list.
 
 ## CLI tools
 

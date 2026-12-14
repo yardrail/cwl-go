@@ -1,6 +1,7 @@
 package cwlexec
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -210,4 +211,76 @@ func TestMergeRequirementsIgnoresANonMapping(t *testing.T) {
 	if len(tool.Requirements) != 0 {
 		t.Fatalf("requirements: got %d, want 0", len(tool.Requirements))
 	}
+}
+
+// jobReqLoopTool is a tool whose job orders supply a cwltool:Loop under cwl:requirements.
+const jobReqLoopTool = `cwlVersion: v1.2
+class: CommandLineTool
+baseCommand: echo
+inputs:
+  in: string
+outputs: []
+`
+
+// jobReqLoopSupplied puts a cwltool:Loop where the extension forbids it: in a process's requirements.
+const jobReqLoopSupplied = `
+in: hello
+cwl:requirements:
+  - class: http://commonwl.org/cwltool#Loop
+    loopWhen: $(false)
+`
+
+// TestJobOrderRequirementsUseTheProcessLoader checks that cwl:requirements decode with the loader that
+// decoded the process. Both refuse a Loop there, for the reason their own loader gives: a loader with the
+// cwltool:Loop extension because a Loop is valid only on a workflow step, one without it (or the base
+// loader behind a process built in code) because the extension is not enabled.
+func TestJobOrderRequirementsUseTheProcessLoader(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		exts   []cwlcore.Extension
+		inCode bool
+		reason string
+	}{
+		{
+			name: "loop loader", exts: []cwlcore.Extension{cwlcore.Loop()}, inCode: false,
+			reason: "not a process's requirements",
+		},
+		{name: "base loader", exts: nil, inCode: false, reason: "does not enable the cwltool:Loop extension"},
+		{name: "built in code", exts: nil, inCode: true, reason: "does not enable the cwltool:Loop extension"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var process cwlcore.Process = jobReqTool()
+			if !tc.inCode {
+				process = jobReqLoad(t, tc.exts...)
+			}
+
+			_, err := jobParse(t, jobFixtures(t), jobReqLoopSupplied, process)
+			if !errors.Is(err, cwlcore.ErrInvalidLoop) || !strings.Contains(jobPretty(t, err), tc.reason) {
+				t.Fatalf("job order = %v, want an ErrInvalidLoop saying %q", err, tc.reason)
+			}
+		})
+	}
+}
+
+// jobReqLoad loads jobReqLoopTool with a loader enabling exts.
+func jobReqLoad(t *testing.T, exts ...cwlcore.Extension) cwlcore.Process {
+	t.Helper()
+
+	loader, err := cwlcore.NewLoader(cwlcore.WithExtensions(exts...))
+	if err != nil {
+		t.Fatalf("NewLoader: %v", err)
+	}
+
+	process, err := loader.Load(t.Context(), []byte(jobReqLoopTool), "file:///tool.cwl")
+	if err != nil {
+		t.Fatalf("loading the tool: %v", err)
+	}
+
+	return process
 }

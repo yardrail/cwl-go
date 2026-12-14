@@ -66,19 +66,19 @@ func Stages() string {
 	return strings.Join(names, "|")
 }
 
-// Inspect builds the stage's view of the document at ref, loading it with opts.
-func (s *Stage) Inspect(ref string, opts ...cwlcore.LoadOption) (any, error) {
+// Inspect builds the stage's view of the document at ref, loading it with loader.
+func (s *Stage) Inspect(ref string, loader *cwlcore.Loader) (any, error) {
 	switch Stage(s.String()) {
 	case StageParsed:
 		return inspectParsed(ref)
 	case StageResolved:
-		return inspectResolved(ref, opts)
+		return inspectResolved(ref, loader)
 	case StageGraph:
-		return inspectGraph(ref, opts)
+		return inspectGraph(ref, loader)
 	case StageScope:
-		return inspectProcess(ref, opts, scopeObject)
+		return inspectProcess(ref, loader, scopeObject)
 	default:
-		return inspectProcess(ref, opts, processObject)
+		return inspectProcess(ref, loader, processObject)
 	}
 }
 
@@ -98,8 +98,8 @@ func inspectParsed(ref string) (any, error) {
 }
 
 // inspectResolved dumps the resolved, validated document without decoding it.
-func inspectResolved(ref string, opts []cwlcore.LoadOption) (any, error) {
-	doc, err := cwlcore.LoadFileDocument(context.Background(), ref, opts...)
+func inspectResolved(ref string, loader *cwlcore.Loader) (any, error) {
+	doc, err := loader.LoadFileDocument(context.Background(), ref)
 	if err != nil {
 		return nil, err
 	}
@@ -108,13 +108,13 @@ func inspectResolved(ref string, opts []cwlcore.LoadOption) (any, error) {
 }
 
 // inspectGraph dumps every top-level process in the document.
-func inspectGraph(ref string, opts []cwlcore.LoadOption) (any, error) {
-	doc, err := cwlcore.LoadFileDocument(context.Background(), ref, opts...)
+func inspectGraph(ref string, loader *cwlcore.Loader) (any, error) {
+	doc, err := loader.LoadFileDocument(context.Background(), ref)
 	if err != nil {
 		return nil, err
 	}
 
-	processes, err := cwlcore.DecodeAll(doc)
+	processes, err := doc.DecodeAll()
 	if err != nil {
 		return nil, err
 	}
@@ -124,9 +124,9 @@ func inspectGraph(ref string, opts []cwlcore.LoadOption) (any, error) {
 
 // inspectProcess loads the entry-point process and dumps it through project.
 func inspectProcess(
-	ref string, opts []cwlcore.LoadOption, project func(cwlcore.Process) *cwlcli.Object,
+	ref string, loader *cwlcore.Loader, project func(cwlcore.Process) *cwlcli.Object,
 ) (any, error) {
-	process, err := cwlcore.LoadFile(context.Background(), ref, opts...)
+	process, err := loader.LoadFile(context.Background(), ref)
 	if err != nil {
 		return nil, err
 	}

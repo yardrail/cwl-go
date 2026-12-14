@@ -84,19 +84,19 @@ type config struct {
 	help      bool
 }
 
-// loadOptions maps the strict and enable-ext flags to loader options.
-func (c *config) loadOptions() []cwlcore.LoadOption {
-	var opts []cwlcore.LoadOption
+// loader builds the loader the strict and enable-ext flags ask for.
+func (c *config) loader() (*cwlcore.Loader, error) {
+	var opts []cwlcore.LoaderOption
 
 	if c.strict {
 		opts = append(opts, cwlcore.Strict(true))
 	}
 
 	if c.enableExt {
-		opts = append(opts, cwlcore.WithLoopExtension())
+		opts = append(opts, cwlcore.WithExtensions(cwlcore.Loop()))
 	}
 
-	return opts
+	return cwlcore.NewLoader(opts...)
 }
 
 // parseFlags reads args into a config.

@@ -20,10 +20,17 @@ const maxErrorLines = 40
 func validateAll(cfg *config, stdout, stderr io.Writer) error {
 	ctx := context.Background()
 
+	loader, err := cfg.loader()
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %s\n", toolName, cwlcli.Explain(err))
+
+		return err
+	}
+
 	failed := 0
 
 	for _, ref := range cfg.documents {
-		err := validateOne(ctx, ref, cfg, stdout, stderr)
+		err := validateOne(ctx, loader, ref, cfg, stdout, stderr)
 		if err != nil {
 			failed++
 		}
@@ -41,8 +48,10 @@ func validateAll(cfg *config, stdout, stderr io.Writer) error {
 }
 
 // validateOne loads, validates and decodes a single document.
-func validateOne(ctx context.Context, ref string, cfg *config, stdout, stderr io.Writer) error {
-	process, err := cwlcore.LoadFile(ctx, ref, cfg.loadOptions()...)
+func validateOne(
+	ctx context.Context, loader *cwlcore.Loader, ref string, cfg *config, stdout, stderr io.Writer,
+) error {
+	process, err := loader.LoadFile(ctx, ref)
 	if err != nil {
 		reportFailure(stderr, ref, err, cfg)
 

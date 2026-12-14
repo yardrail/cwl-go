@@ -31,19 +31,24 @@ type invocation struct {
 	enableExt bool
 }
 
-// loadOptions are the loader settings for the run's document.
-func (run *invocation) loadOptions() []cwlcore.LoadOption {
-	opts := []cwlcore.LoadOption{cwlcore.Strict(true)}
+// loader builds the loader for the run's document: strict, with cwltool:Loop when enableExt is set.
+func (run *invocation) loader() (*cwlcore.Loader, error) {
+	opts := []cwlcore.LoaderOption{cwlcore.Strict(true)}
 	if run.enableExt {
-		opts = append(opts, cwlcore.WithLoopExtension())
+		opts = append(opts, cwlcore.WithExtensions(cwlcore.Loop()))
 	}
 
-	return opts
+	return cwlcore.NewLoader(opts...)
 }
 
 // produce loads and runs one conformance entry, returning the output object.
 func produce(ctx context.Context, run *invocation) (map[string]any, error) {
-	process, err := cwlcore.LoadFile(ctx, run.process, run.loadOptions()...)
+	loader, err := run.loader()
+	if err != nil {
+		return nil, err
+	}
+
+	process, err := loader.LoadFile(ctx, run.process)
 	if err != nil {
 		return nil, unsupportedVersion(run.process, err)
 	}

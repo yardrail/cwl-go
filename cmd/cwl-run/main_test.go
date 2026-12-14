@@ -711,3 +711,14 @@ func TestOutputDirRejectsAPathThatCannotBeCreated(t *testing.T) {
 		t.Error("outputDir succeeded under a regular file; want a failure")
 	}
 }
+
+// TestRunValidatesStrictly checks that cwl-run loads strictly, as cwl-runner does: an undeclared field is
+// an error, not silently discarded.
+func TestRunValidatesStrictly(t *testing.T) {
+	t.Parallel()
+
+	got := exerciseIn(t, t.TempDir(), fixture("undeclared_field.cwl"))
+	if got.err == nil || !strings.Contains(got.stderr, "bogus") {
+		t.Fatalf("run = %v, want the undeclared field refused:\n%s", got.err, got.stderr)
+	}
+}

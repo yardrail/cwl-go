@@ -3,7 +3,14 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
+)
+
+// The flags the loop tests pass.
+const (
+	flagEnableExt = "-enable-ext"
+	flagStrict    = "-strict"
 )
 
 func TestEnableExtAcceptsALoop(t *testing.T) {
@@ -26,12 +33,12 @@ func TestEnableExtAcceptsALoop(t *testing.T) {
 		},
 		{
 			name:   "with -enable-ext",
-			args:   []string{"-enable-ext", loop},
+			args:   []string{flagEnableExt, loop},
 			stdout: []string{"loop.cwl: valid Workflow"},
 		},
 		{
 			name:   "with -enable-ext and -strict",
-			args:   []string{"-enable-ext", "-strict", loop},
+			args:   []string{flagEnableExt, flagStrict, loop},
 			stdout: []string{"loop.cwl: valid Workflow"},
 		},
 	}
@@ -47,6 +54,38 @@ func TestEnableExtAcceptsALoop(t *testing.T) {
 
 			requireContains(t, got.stdout, tc.stdout)
 			requireContains(t, got.stderr, tc.stderr)
+		})
+	}
+}
+
+// TestAnOlderDocumentsLoopIsInvalidInEveryMode checks that a loop requirement in a v1.0 document is never
+// silently dropped: strict validation refuses the unknown requirement, and without -strict the decoder
+// refuses the loop because the document is older than v1.2, with or without the extension.
+func TestAnOlderDocumentsLoopIsInvalidInEveryMode(t *testing.T) {
+	t.Parallel()
+
+	loop := filepath.Join("testdata", "loop_v1_0.cwl")
+
+	tests := []struct {
+		args   []string
+		reason string
+	}{
+		{args: []string{loop}, reason: "applies to CWL v1.2 documents only"},
+		{args: []string{flagEnableExt, loop}, reason: "applies to CWL v1.2 documents only"},
+		{args: []string{flagStrict, loop}, reason: `the field "loopWhen" is not declared`},
+		{args: []string{flagStrict, flagEnableExt, loop}, reason: `the field "loopWhen" is not declared`},
+	}
+
+	for _, tc := range tests {
+		t.Run(strings.Join(tc.args[:len(tc.args)-1], " "), func(t *testing.T) {
+			t.Parallel()
+
+			got := exercise(t, append([]string{"-verbose"}, tc.args...)...)
+			if !errors.Is(got.err, errInvalid) {
+				t.Fatalf("run error = %v, want errInvalid\n%s", got.err, got.stdout)
+			}
+
+			requireContains(t, got.stderr, []string{"loop_v1_0.cwl: INVALID", tc.reason})
 		})
 	}
 }

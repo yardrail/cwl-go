@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yardrail/cwl-go/pkg/salad"
 )
 
 // toolDocument is the smallest document that loads, validates and decodes.
@@ -34,7 +36,7 @@ func TestFetchReadsALocalPath(t *testing.T) {
 
 	path := writeDocument(t, "doc.cwl", toolDocument)
 
-	src, url, err := Fetch(path)
+	src, url, err := Fetch(salad.NewDefaultFetcher(), path)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -51,7 +53,7 @@ func TestFetchReadsALocalPath(t *testing.T) {
 func TestFetchReportsAMissingFile(t *testing.T) {
 	t.Parallel()
 
-	_, _, err := Fetch(filepath.Join(t.TempDir(), "absent.cwl"))
+	_, _, err := Fetch(salad.NewDefaultFetcher(), filepath.Join(t.TempDir(), "absent.cwl"))
 	if err == nil {
 		t.Fatal("Fetch of a missing file returned no error")
 	}

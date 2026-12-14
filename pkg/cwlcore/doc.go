@@ -6,12 +6,25 @@
 //
 // Every document is loaded and decoded through a [Loader], built once with [NewLoader] and reused; it
 // is immutable and safe for concurrent use. Its options fix the [Extension] set ([Loop], and
-// [SchemaExtension] for host classes described by a Schema Salad schema) and the validation options
-// ([Strict], [WithValidateOptions]) for everything it loads:
+// [SchemaExtension] for host classes described by a Schema Salad schema), the validation options
+// ([Strict], [WithValidateOptions]) and the fetcher ([WithFetcher]) for everything it loads:
 //
-//	loader, err := cwlcore.NewLoader(cwlcore.WithExtensions(cwlcore.Loop()), cwlcore.Strict(true))
+//	loader, err := cwlcore.NewLoader(
+//		cwlcore.WithExtensions(cwlcore.Loop()),
+//		cwlcore.Strict(true),
+//		cwlcore.WithFetcher(salad.NewDefaultFetcher()),
+//	)
 //	...
 //	process, err := loader.LoadFile(ctx, "workflow.cwl")
+//
+// # Fetching
+//
+// A Loader reads every document through its fetcher: the [Loader.LoadFile] target, $import and
+// $include, external run: targets and the existence checks of link validation. Without [WithFetcher] it
+// reads nothing; each of those fails wrapping [salad.ErrFetchDenied], while a self-contained document
+// still loads. [salad.NewDefaultFetcher] reads file:// and http(s)://; an embedding host can supply its
+// own [salad.Fetcher]. Decoding never fetches, and a process records its document's $namespaces and
+// $schemas ([ProcessBase.Namespaces], [ProcessBase.Schemas]) so nothing re-reads the document later.
 //
 // [Loader.LoadDocument] and [Loader.LoadFileDocument] stop before decoding and return a [Document]: the
 // resolved tree in v1.2 form, bound to its loader, which decodes with [Document.Decode],

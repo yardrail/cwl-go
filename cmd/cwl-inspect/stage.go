@@ -70,7 +70,7 @@ func Stages() string {
 func (s *Stage) Inspect(ref string, loader *cwlcore.Loader) (any, error) {
 	switch Stage(s.String()) {
 	case StageParsed:
-		return inspectParsed(ref)
+		return inspectParsed(ref, loader.Fetcher())
 	case StageResolved:
 		return inspectResolved(ref, loader)
 	case StageGraph:
@@ -82,9 +82,9 @@ func (s *Stage) Inspect(ref string, loader *cwlcore.Loader) (any, error) {
 	}
 }
 
-// inspectParsed reads the document and dumps its parse tree.
-func inspectParsed(ref string) (any, error) {
-	src, url, err := cwlcli.Fetch(ref)
+// inspectParsed reads the document through fetcher and dumps its parse tree.
+func inspectParsed(ref string, fetcher salad.Fetcher) (any, error) {
+	src, url, err := cwlcli.Fetch(fetcher, ref)
 	if err != nil {
 		return nil, err
 	}

@@ -46,12 +46,13 @@ go get github.com/yardrail/cwl-go
 ```
 
 Every document is loaded through a `cwlcore.Loader`, which fixes the
-extensions and validation options for everything it loads and decodes:
+extensions, validation options and fetcher for everything it loads and decodes:
 
 ```go
 loader, err := cwlcore.NewLoader(
 	cwlcore.WithExtensions(cwlcore.Loop()), // optional: cwltool:Loop
 	cwlcore.Strict(true),
+	cwlcore.WithFetcher(salad.NewDefaultFetcher()), // read file:// and http(s)://
 )
 if err != nil {
 	return err
@@ -68,6 +69,36 @@ runner, err := cwlexec.NewRunner(ctx, process, registry, cfg)
 
 Host-defined classes described by a Schema Salad schema (on CWL v1.2 documents) are enabled with
 `cwlcore.SchemaExtension(schema)` in the same `WithExtensions` list.
+
+The fetcher reads every document the loader needs: the `LoadFile` target,
+`$import` and `$include`, external `run:` targets and the existence checks of
+link validation. Without `WithFetcher` the loader reads nothing: those fail
+wrapping `salad.ErrFetchDenied`, while a self-contained document passed to
+`Load` still loads. An embedding host that loads untrusted documents can pass
+its own `salad.Fetcher` (for example one serving only the files it stores) and
+know the loader does no other I/O.
+
+`salad.NewDefaultFetcher()` reads any file and follows HTTP redirects, so it
+is for trusted documents. It reads at most `salad.DefaultMaxBodyBytes` of a
+response and follows `salad.DefaultMaxRedirects` redirects
+(`salad.WithMaxBodyBytes`, `salad.WithMaxRedirects`), and it caches HTTP
+responses on disk only with `salad.WithCacheDir`; fetchers given one directory
+share its responses, so give each set of credentials its own.
+
+The same holds when running: `cwlexec` reads File and Directory values (job
+order and default Files, `loadContents`, listings, `secondaryFiles`, staged
+inputs) only through `Config.OutputResolver` and, for job orders,
+`cwlexec.WithJobFiles`. Without one every such read fails with
+`cwlexec.ErrFileAccessDenied`; `cwlexec.LocalResolver()` reads the local disk:
+
+```go
+cfg := &cwlexec.Config{OutputResolver: cwlexec.LocalResolver()}
+inputs, err := cwlexec.LoadJobOrder(ctx, absJobPath, process,
+	cwlexec.WithJobFiles(cwlexec.LocalResolver()))
+```
+
+The local process and Docker executors still run a document's commands on the
+host, so they are for trusted documents only.
 
 ## CLI tools
 

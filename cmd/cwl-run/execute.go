@@ -60,7 +60,10 @@ func produce(ctx context.Context, cfg *config, stderr io.Writer) (map[string]any
 		return nil, unsupportedVersion(cfg.process, err)
 	}
 
-	err = checkCWLVersion(cfg.process, cmp.Or(declaredVersion(cfg.process), process.Base().CWLVersion))
+	err = checkCWLVersion(
+		cfg.process,
+		cmp.Or(declaredVersion(loader.Fetcher(), cfg.process), process.Base().CWLVersion),
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -23,6 +23,7 @@ var errNoMatch = &Error{
 		End:   Position{Line: 0, Column: 0, Offset: 0},
 	},
 	Warning: false,
+	Cause:   nil,
 }
 
 // severity says whether a diagnostic invalidates the document or is advisory.

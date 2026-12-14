@@ -356,5 +356,5 @@ func resolveWithoutValidating(l *Loader, path string) (*salad.Document, error) {
 		return nil, err
 	}
 
-	return loaded.Loader.LoadNode(parsed, "file://"+path)
+	return loaded.NewLoader(nil).LoadNode(parsed, "file://"+path)
 }

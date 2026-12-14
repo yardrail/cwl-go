@@ -28,7 +28,7 @@ $graph:
 func resolveIdmap(t *testing.T, body string) (*Document, error) {
 	t.Helper()
 
-	loader := NewLoader(WithContext(schemaContext(t, idmapSchema)), WithSkipLinkCheck(true))
+	loader := NewLoader(nil, WithContext(schemaContext(t, idmapSchema)), WithSkipLinkCheck(true))
 
 	return loader.LoadNode(mustParse(t, testFile, body), "http://example.com/doc")
 }

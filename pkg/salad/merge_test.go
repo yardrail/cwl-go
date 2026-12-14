@@ -66,7 +66,6 @@ func loadedFromInline(t *testing.T, src string) *LoadedSchema {
 	}
 
 	ls.Schema = schema
-	ls.Loader = NewLoader(WithContext(ls.Context))
 
 	return ls
 }
@@ -76,7 +75,7 @@ func resolvedFromInline(t *testing.T, mount, file, src string) *LoadedSchema {
 
 	fsys := fstest.MapFS{file: &fstest.MapFile{Data: []byte(src), Mode: 0, ModTime: time.Time{}, Sys: nil}}
 	loader := NewLoader(
-		WithFetcher(NewFSFetcher(fsys, mount)),
+		NewFSFetcher(fsys, mount),
 		WithContext(saladBootstrapContext()),
 	)
 
@@ -93,7 +92,6 @@ func resolvedFromInline(t *testing.T, mount, file, src string) *LoadedSchema {
 	return &LoadedSchema{
 		Schema:    nil,
 		Context:   ctx,
-		Loader:    nil,
 		Metadata:  doc.Metadata,
 		SchemaDoc: doc.Root,
 	}
@@ -192,7 +190,7 @@ inputs: x`
 		t.Fatalf("parsing: %v", perr)
 	}
 
-	resolved, lerr := merged.Loader.LoadNode(parsed, "test.yml")
+	resolved, lerr := merged.NewLoader(nil).LoadNode(parsed, "test.yml")
 	if lerr != nil {
 		t.Fatalf("resolving: %v", lerr)
 	}
@@ -218,7 +216,7 @@ inputs: x`
 		t.Fatalf("parsing: %v", perr)
 	}
 
-	resolved, lerr := base.Loader.LoadNode(parsed, "test.yml")
+	resolved, lerr := base.NewLoader(nil).LoadNode(parsed, "test.yml")
 	if lerr != nil {
 		return
 	}
@@ -233,7 +231,7 @@ func TestMergeSchemasNilSchemaDoc(t *testing.T) {
 	t.Parallel()
 
 	f := mergeFixture(t)
-	noDoc := &LoadedSchema{Schema: f.base.Schema, Context: f.base.Context, Loader: nil, Metadata: nil, SchemaDoc: nil}
+	noDoc := &LoadedSchema{Schema: f.base.Schema, Context: f.base.Context, Metadata: nil, SchemaDoc: nil}
 
 	_, err := MergeSchemas(noDoc, f.ext)
 	if !errors.Is(err, ErrMissingSchemaDoc) {
@@ -252,7 +250,7 @@ func TestLoadExtensionSchema(t *testing.T) {
 		t.Fatalf("writing fixture: %v", err)
 	}
 
-	ls, err := LoadExtensionSchema(path)
+	ls, err := LoadExtensionSchema(NewDefaultFetcher(), path)
 	if err != nil {
 		prettyFatal(t, "LoadExtensionSchema", err)
 	}
@@ -273,7 +271,7 @@ func TestLoadExtensionSchema(t *testing.T) {
 func TestLoadExtensionSchemaRejectsLoadError(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadExtensionSchema("file:///does/not/exist.yml")
+	_, err := LoadExtensionSchema(NewDefaultFetcher(), "file:///does/not/exist.yml")
 	if err == nil {
 		t.Error("expected an error for a nonexistent file")
 	}
@@ -290,7 +288,7 @@ func TestLoadExtensionSchemaRejectsInvalidSchema(t *testing.T) {
 		t.Fatalf("writing fixture: %v", err)
 	}
 
-	_, err = LoadExtensionSchema(path)
+	_, err = LoadExtensionSchema(NewDefaultFetcher(), path)
 	if err == nil {
 		t.Error("expected an error for an invalid schema")
 	}
@@ -324,7 +322,6 @@ func TestMergeSchemasRejectsNamelessDefinition(t *testing.T) {
 	extWithBadDoc := &LoadedSchema{
 		Schema:    nil,
 		Context:   newContext(),
-		Loader:    nil,
 		Metadata:  nil,
 		SchemaDoc: namelessDef,
 	}
@@ -396,7 +393,7 @@ func assertMergedValidates(t *testing.T, merged *LoadedSchema, doc string) {
 		t.Fatalf("parsing: %v", err)
 	}
 
-	resolved, err := merged.Loader.LoadNode(parsed, "test.yml")
+	resolved, err := merged.NewLoader(nil).LoadNode(parsed, "test.yml")
 	if err != nil {
 		t.Fatalf("resolving: %v", err)
 	}
@@ -489,7 +486,7 @@ steps:
 		t.Fatalf("parsing: %v", perr)
 	}
 
-	resolved, lerr := merged.Loader.LoadNode(parsed, "test.yml")
+	resolved, lerr := merged.NewLoader(nil).LoadNode(parsed, "test.yml")
 	if lerr != nil {
 		t.Fatalf("resolving (steps mapping broken — mapSubject likely clobbered): %v", lerr)
 	}

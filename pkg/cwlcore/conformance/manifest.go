@@ -60,7 +60,7 @@ func loadManifest(c *corpus) (manifest, error) {
 
 // readEntries reads conformance_tests.yaml through pkg/salad, resolving $imports.
 func readEntries(manifestPath, root string) ([]Entry, error) {
-	loader := salad.NewLoader(salad.WithSkipLinkCheck(true))
+	loader := salad.NewLoader(salad.NewDefaultFetcher(), salad.WithSkipLinkCheck(true))
 
 	abs, err := filepath.Abs(manifestPath)
 	if err != nil {

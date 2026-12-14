@@ -48,7 +48,7 @@ func loadChecked(t *testing.T, body string) (*Document, error) {
 	t.Helper()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(map[string]string{docSimple: body})),
+		newMemFetcher(map[string]string{docSimple: body}),
 		WithContext(schemaContext(t, refFieldSchema)),
 	)
 
@@ -154,9 +154,9 @@ func TestSkipLinkCheckOptsOut(t *testing.T) {
 	t.Parallel()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(map[string]string{
+		newMemFetcher(map[string]string{
 			docSimple: "$base: " + testBaseURI + "\nid: root\nlink: nowhere\n",
-		})),
+		}),
 		WithContext(schemaContext(t, refFieldSchema)),
 		WithSkipLinkCheck(true),
 	)
@@ -171,10 +171,10 @@ func TestLinkToAnExistingResourceResolves(t *testing.T) {
 	t.Parallel()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(map[string]string{
+		newMemFetcher(map[string]string{
 			docSimple:   "id: root\nlink: other.yml\n",
 			"other.yml": "id: other\n",
-		})),
+		}),
 		WithContext(schemaContext(t, refFieldSchema)),
 	)
 
@@ -286,7 +286,7 @@ func TestIsKnownAcceptsAVocabFieldMatchingADeclaredTerm(t *testing.T) {
 	t.Parallel()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(map[string]string{docSimple: "id: root\nkind: Thing\n"})),
+		newMemFetcher(map[string]string{docSimple: "id: root\nkind: Thing\n"}),
 		WithContext(schemaContext(t, vocabLinkSchema)),
 	)
 
@@ -299,7 +299,7 @@ func TestIsKnownAcceptsAVocabFieldMatchingADeclaredTerm(t *testing.T) {
 func TestSearchScopesReportsAMalformedBase(t *testing.T) {
 	t.Parallel()
 
-	loader := NewLoader(WithContext(schemaContext(t, refFieldSchema)))
+	loader := NewLoader(nil, WithContext(schemaContext(t, refFieldSchema)))
 	r := loader.newResolver()
 
 	_, err := r.searchScopes("ref", &TermDef{RefScope: 1}, "target", SourceLine{}, scope{base: "%zz"})
@@ -350,7 +350,7 @@ func TestLinkTargetsOnTheFileSystem(t *testing.T) {
 			t.Parallel()
 
 			loader := NewLoader(
-				WithFetcher(NewDefaultFetcher(WithCacheDir(""))),
+				NewDefaultFetcher(WithCacheDir("")),
 				WithContext(schemaContext(t, refFieldSchema)),
 			)
 

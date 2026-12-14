@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -115,7 +116,10 @@ func (f *DefaultFetcher) do(req *http.Request) (httpResult, error) {
 		)
 	}
 
-	body, readErr := io.ReadAll(resp.Body)
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, f.maxBody+1))
+	if readErr == nil && int64(len(body)) > f.maxBody {
+		readErr = fmt.Errorf("%w: %s is over %d bytes", ErrResponseTooLarge, req.URL, f.maxBody)
+	}
 
 	closeErr := resp.Body.Close()
 	if readErr == nil {

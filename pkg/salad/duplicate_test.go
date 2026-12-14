@@ -51,7 +51,7 @@ func loadScopedNames(t *testing.T, body string) (*Document, error) {
 	t.Helper()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(map[string]string{docSimple: "$base: " + wfBase + "\n" + body})),
+		newMemFetcher(map[string]string{docSimple: "$base: " + wfBase + "\n" + body}),
 		WithContext(schemaContext(t, scopedNameSchema)),
 	)
 
@@ -125,7 +125,7 @@ func TestTwoTopLevelObjectsAreStillADuplicate(t *testing.T) {
 	docs := map[string]string{docSimple: "$graph:\n  - id: same\n  - id: same\n"}
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(docs)),
+		newMemFetcher(docs),
 		WithContext(schemaContext(t, scopedNameSchema)),
 		WithSkipLinkCheck(true),
 	)
@@ -156,7 +156,7 @@ func resolverIndexEntry(t *testing.T, doc *Document, id string) Node {
 	t.Helper()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(map[string]string{docSimple: "x"})),
+		newMemFetcher(map[string]string{docSimple: "x"}),
 		WithContext(schemaContext(t, identityLinkSchema)),
 		WithSkipLinkCheck(true),
 	)

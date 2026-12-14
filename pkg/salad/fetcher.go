@@ -2,128 +2,74 @@ package salad
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
-	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
-	"time"
 )
 
-// URL schemes the default fetcher serves.
+// URL schemes the fetchers serve.
 const (
 	schemeFile  = "file"
 	schemeHTTP  = "http"
 	schemeHTTPS = "https"
 )
 
-// httpTimeout bounds one HTTP fetch.
-const httpTimeout = 30 * time.Second
-
 // errEmptyReference is returned when a document reference is the empty string.
 var errEmptyReference = errors.New("empty document reference")
 
-// Fetcher retrieves raw document text for a URL. Must be safe for concurrent use.
+// ErrFetchDenied reports a document fetch that the loader's fetcher refused. [DenyFetcher] returns it
+// for every fetch, and a loader built without a fetcher uses DenyFetcher.
+var ErrFetchDenied = errors.New("fetching documents is denied")
+
+// Fetcher retrieves raw document text for a URL. Every document a [Loader] reads, and every existence
+// check of link validation, goes through its Fetcher. Must be safe for concurrent use.
 type Fetcher interface {
 	// FetchText returns the raw bytes of the document at docURL. The URL is
 	// always one that Normalize produced.
 	FetchText(docURL string) ([]byte, error)
-	// Exists reports whether anything is present at docURL.
-	Exists(docURL string) bool
+	// Exists reports whether anything is present at docURL. A non-nil error means the fetcher could not
+	// or would not check, such as [ErrFetchDenied]; the link is then reported with that cause.
+	Exists(docURL string) (bool, error)
 	// Normalize resolves ref against base and returns the canonical document URL.
 	Normalize(base, ref string) (string, error)
 }
 
-// FetcherOption configures a DefaultFetcher. Pass options to NewDefaultFetcher.
-type FetcherOption func(*DefaultFetcher)
-
-// WithCacheDir sets the HTTP response cache directory. Empty disables caching.
-func WithCacheDir(dir string) FetcherOption {
-	return func(f *DefaultFetcher) { f.cacheDir = dir }
+// DenyFetcher returns a fetcher that fetches nothing: FetchText and Exists fail with [ErrFetchDenied]
+// wrapped with the URL. Normalize resolves references without I/O; a relative path with no absolute base
+// to resolve against (which would need the working directory) also fails with ErrFetchDenied.
+func DenyFetcher() Fetcher {
+	return denyFetcher{}
 }
 
-// WithHTTPClient sets the client the fetcher makes HTTP requests with.
-func WithHTTPClient(c *http.Client) FetcherOption {
-	return func(f *DefaultFetcher) { f.client = c }
+// denyFetcher is the fetcher [DenyFetcher] returns.
+type denyFetcher struct{}
+
+// FetchText refuses to read u.
+func (denyFetcher) FetchText(u string) ([]byte, error) {
+	return nil, fmt.Errorf("%w: %s", ErrFetchDenied, u)
 }
 
-// DefaultFetcher serves file:// and http(s):// URLs with disk-cached HTTP responses.
-type DefaultFetcher struct {
-	client   *http.Client
-	cacheDir string
+// Exists refuses to check u.
+func (denyFetcher) Exists(u string) (bool, error) {
+	return false, fmt.Errorf("%w: %s", ErrFetchDenied, u)
 }
 
-var _ Fetcher = (*DefaultFetcher)(nil)
-
-// NewDefaultFetcher builds a fetcher for file:// and http(s):// URLs.
-func NewDefaultFetcher(opts ...FetcherOption) *DefaultFetcher {
-	f := &DefaultFetcher{
-		client:   &http.Client{Transport: nil, CheckRedirect: nil, Jar: nil, Timeout: httpTimeout},
-		cacheDir: userCacheDir(),
-	}
-
-	for _, opt := range opts {
-		opt(f)
-	}
-
-	return f
+// Normalize resolves ref against base without reading the working directory.
+func (denyFetcher) Normalize(base, ref string) (string, error) {
+	return normalizeURLAbs(denyAbs, base, ref)
 }
 
-// defaultFetcher returns the process-wide shared fetcher.
-var defaultFetcher = sync.OnceValue(func() Fetcher { return NewDefaultFetcher() })
-
-// FetchText reads the document at u.
-func (f *DefaultFetcher) FetchText(u string) ([]byte, error) {
-	target, err := url.Parse(dropFragment(u))
-	if err != nil {
-		return nil, err
+// denyAbs stands in for [filepath.Abs] in [denyFetcher.Normalize]: making a relative path absolute reads
+// the working directory, which a denying fetcher does not do.
+func denyAbs(p string) (string, error) {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
 	}
 
-	switch target.Scheme {
-	case schemeFile:
-		return os.ReadFile(filepath.FromSlash(target.Path))
-	case schemeHTTP, schemeHTTPS:
-		return f.fetchHTTP(target.String())
-	default:
-		return nil, Errorf(
-			SourceLine{
-				File:  u,
-				Start: Position{Line: 0, Column: 0, Offset: 0},
-				End:   Position{Line: 0, Column: 0, Offset: 0},
-			},
-			"unsupported URL scheme %q",
-			target.Scheme,
-		)
-	}
-}
-
-// Exists reports whether anything is present at u.
-func (f *DefaultFetcher) Exists(u string) bool {
-	target, err := url.Parse(dropFragment(u))
-	if err != nil {
-		return false
-	}
-
-	switch target.Scheme {
-	case schemeFile:
-		_, statErr := os.Stat(filepath.FromSlash(target.Path))
-
-		return statErr == nil
-	case schemeHTTP, schemeHTTPS:
-		_, fetchErr := f.fetchHTTP(target.String())
-
-		return fetchErr == nil
-	default:
-		return false
-	}
-}
-
-// Normalize resolves ref against base into an absolute, normalized URL.
-func (f *DefaultFetcher) Normalize(base, ref string) (string, error) {
-	return normalizeURL(base, ref)
+	return "", fmt.Errorf("%w: resolving the relative path %q needs the working directory", ErrFetchDenied, p)
 }
 
 // FSFetcher serves documents from an [fs.FS] mounted at a synthetic base URL.
@@ -163,24 +109,25 @@ func (f *FSFetcher) FetchText(u string) ([]byte, error) {
 }
 
 // Exists reports whether the mounted file system holds anything at u.
-func (f *FSFetcher) Exists(u string) bool {
+func (f *FSFetcher) Exists(u string) (bool, error) {
 	name, ok := f.path(u)
 	if !ok {
-		return false
+		return false, nil
 	}
 
 	_, err := fs.Stat(f.fsys, name)
 
-	return err == nil
+	return err == nil, nil
 }
 
-// Normalize resolves ref against base, defaulting to the mount point.
+// Normalize resolves ref against base, defaulting to the mount point. It does not read the working
+// directory: a scheme-less relative base is an error.
 func (f *FSFetcher) Normalize(base, ref string) (string, error) {
 	if base == "" {
 		base = f.base
 	}
 
-	return normalizeURL(base, ref)
+	return normalizeURLAbs(denyAbs, base, ref)
 }
 
 // path maps a document URL to a path inside the mounted file system.
@@ -193,12 +140,8 @@ func (f *FSFetcher) path(u string) (string, bool) {
 	return rest, true
 }
 
-// normalizeURL resolves ref against base into an absolute URL.
-func normalizeURL(base, ref string) (string, error) {
-	return normalizeURLAbs(filepath.Abs, base, ref)
-}
-
-// normalizeURLAbs is normalizeURL with an injectable [filepath.Abs] for testing.
+// normalizeURLAbs resolves ref against base into an absolute URL, making a scheme-less path absolute
+// with abs.
 func normalizeURLAbs(abs func(string) (string, error), base, ref string) (string, error) {
 	if ref == "" {
 		return "", errEmptyReference
@@ -273,14 +216,4 @@ func dropFragment(u string) string {
 	base, _, _ := strings.Cut(u, "#")
 
 	return base
-}
-
-// userCacheDir returns the HTTP cache directory, or "" if unavailable.
-func userCacheDir() string {
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return ""
-	}
-
-	return filepath.Join(dir, "cwl-go", "salad")
 }

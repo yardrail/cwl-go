@@ -89,7 +89,7 @@ func TestMetaschemaIsMemoized(t *testing.T) {
 func TestMetaschemaSelfValidates(t *testing.T) {
 	t.Parallel()
 
-	ls, err := LoadSchema(metaschemaRef, WithFetcher(metaschemaFetcher()))
+	ls, err := LoadSchema(metaschemaFetcher(), metaschemaRef)
 	if err != nil {
 		prettyFatal(t, "loading the metaschema as a schema document", err)
 	}
@@ -102,9 +102,7 @@ func TestMetaschemaSelfValidates(t *testing.T) {
 		t.Error("the metaschema's $namespaces did not survive into the loaded schema's metadata")
 	}
 
-	ls.Loader = NewLoader(WithFetcher(metaschemaFetcher()), WithContext(ls.Context))
-
-	_, err = ls.LoadAndValidate(metaschemaRef, Strict(true))
+	_, err = ls.LoadAndValidate(metaschemaFetcher(), metaschemaRef, Strict(true))
 	if err != nil {
 		prettyFatal(t, "validating the metaschema against itself", err)
 	}
@@ -122,7 +120,7 @@ func loadCWLSchema(t *testing.T) *LoadedSchema {
 
 	fetcher := NewFSFetcher(os.DirFS(cwlSchemaDir), cwlSchemaMount)
 
-	ls, err := LoadSchema(cwlSchemaMount+"CommonWorkflowLanguage.yml", WithFetcher(fetcher))
+	ls, err := LoadSchema(fetcher, cwlSchemaMount+"CommonWorkflowLanguage.yml")
 	if err != nil {
 		prettyFatal(t, "loading the CWL v1.2 schema", err)
 	}
@@ -214,7 +212,7 @@ outputs: []
 		t.Fatalf("writing the fixture: %v", err)
 	}
 
-	doc, err := ls.LoadAndValidate(path, Strict(true))
+	doc, err := ls.LoadAndValidate(NewDefaultFetcher(), path, Strict(true))
 	if err != nil {
 		prettyFatal(t, "validating a CommandLineTool against the CWL schema", err)
 	}
@@ -242,7 +240,7 @@ func TestLoadAndValidateRejectsAnInvalidDocument(t *testing.T) {
 		t.Fatalf("writing the fixture: %v", err)
 	}
 
-	_, err = ls.LoadAndValidate(path, Strict(true))
+	_, err = ls.LoadAndValidate(NewDefaultFetcher(), path, Strict(true))
 	if err == nil {
 		t.Fatal("a CommandLineTool with neither inputs nor outputs validated")
 	}
@@ -263,14 +261,12 @@ func TestLoadSchemaRunsASpecExample(t *testing.T) {
 
 	fetcher := NewFSFetcher(os.DirFS(exampleDir), exampleSchemaMount)
 
-	ls, err := LoadSchema(exampleSchemaMount+"map_res_schema.yml", WithFetcher(fetcher))
+	ls, err := LoadSchema(fetcher, exampleSchemaMount+"map_res_schema.yml")
 	if err != nil {
 		prettyFatal(t, "loading map_res_schema.yml", err)
 	}
 
-	ls.Loader = NewLoader(WithFetcher(fetcher), WithContext(ls.Context))
-
-	doc, err := ls.LoadAndValidate(exampleSchemaMount+"map_res_src.yml", Strict(true))
+	doc, err := ls.LoadAndValidate(fetcher, exampleSchemaMount+"map_res_src.yml", Strict(true))
 	if err != nil {
 		prettyFatal(t, "validating map_res_src.yml", err)
 	}
@@ -326,7 +322,7 @@ func TestLoadMetaschemaFromReportsFlattenFailure(t *testing.T) {
 func TestLoadSchemaReportsAnUnreadableReference(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadSchema(testSchemaMount+"missing.yml", WithFetcher(NewFSFetcher(fstest.MapFS{}, testSchemaMount)))
+	_, err := LoadSchema(NewFSFetcher(fstest.MapFS{}, testSchemaMount), testSchemaMount+"missing.yml")
 	if err == nil {
 		t.Fatal("loading a schema that does not exist succeeded")
 	}
@@ -350,7 +346,7 @@ func TestLoadSchemaReportsAFlattenFailure(t *testing.T) {
 		},
 	}
 
-	_, err := LoadSchema(testSchemaMount+testSchemaFile, WithFetcher(NewFSFetcher(fsys, testSchemaMount)))
+	_, err := LoadSchema(NewFSFetcher(fsys, testSchemaMount), testSchemaMount+testSchemaFile)
 	if err == nil || !strings.Contains(err.Error(), "extends itself") {
 		t.Errorf("LoadSchema on a cyclic schema = %v, want it to report the Flatten failure", err)
 	}
@@ -361,7 +357,7 @@ func TestLoadSchemaRejectsADocumentThatIsNotASchema(t *testing.T) {
 
 	fsys := fstest.MapFS{testSchemaFile: &fstest.MapFile{Data: []byte("hello: world\n")}}
 
-	_, err := LoadSchema(testSchemaMount+testSchemaFile, WithFetcher(NewFSFetcher(fsys, testSchemaMount)))
+	_, err := LoadSchema(NewFSFetcher(fsys, testSchemaMount), testSchemaMount+testSchemaFile)
 	if err == nil {
 		t.Fatal("a document that is not a schema loaded as one")
 	}
@@ -377,7 +373,7 @@ type stubFailFetcher struct{}
 var errStubFetch = errors.New("stub fetch failure")
 
 func (stubFailFetcher) FetchText(string) ([]byte, error) { return nil, errStubFetch }
-func (stubFailFetcher) Exists(string) bool               { return false }
+func (stubFailFetcher) Exists(string) (bool, error)      { return false, nil }
 func (stubFailFetcher) Normalize(_, _ string) (string, error) {
 	return "", errStubFetch
 }
@@ -385,7 +381,7 @@ func (stubFailFetcher) Normalize(_, _ string) (string, error) {
 func TestLoadSchemaReportsALoaderFailure(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadSchema("anything", WithFetcher(stubFailFetcher{}))
+	_, err := LoadSchema(stubFailFetcher{}, "anything")
 	if err == nil || !strings.Contains(err.Error(), errStubFetch.Error()) {
 		t.Errorf("LoadSchema with a failing fetcher = %v, want it to report the fetch failure", err)
 	}
@@ -396,10 +392,9 @@ func TestLoadAndValidateReportsALoaderFailure(t *testing.T) {
 
 	ls := &LoadedSchema{
 		Schema: NewSchema([]Type{rootRecord(typeDoc, field("v", Primitive(PrimitiveString)))}),
-		Loader: NewLoader(WithFetcher(stubFailFetcher{})),
 	}
 
-	_, err := ls.LoadAndValidate("anything")
+	_, err := ls.LoadAndValidate(stubFailFetcher{}, "anything")
 	if err == nil {
 		t.Error("LoadAndValidate must report a Load failure from its Loader")
 	}
@@ -410,12 +405,12 @@ func TestLoadAndValidateWithoutASchema(t *testing.T) {
 
 	var ls *LoadedSchema
 
-	_, err := ls.LoadAndValidate(testFile)
+	_, err := ls.LoadAndValidate(nil, testFile)
 	if err == nil {
 		t.Error("a nil LoadedSchema validated a document")
 	}
 
-	_, err = (&LoadedSchema{}).LoadAndValidate(testFile)
+	_, err = (&LoadedSchema{}).LoadAndValidate(nil, testFile)
 	if err == nil {
 		t.Error("an empty LoadedSchema validated a document")
 	}

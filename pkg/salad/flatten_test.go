@@ -35,7 +35,7 @@ func resolveSchema(t *testing.T, src string, skipLinks bool) (Node, *Context) {
 
 	fsys := fstest.MapFS{testSchemaFile: &fstest.MapFile{Data: []byte(src)}}
 	loader := NewLoader(
-		WithFetcher(NewFSFetcher(fsys, testSchemaMount)),
+		NewFSFetcher(fsys, testSchemaMount),
 		WithContext(saladBootstrapContext()),
 		WithSkipLinkCheck(skipLinks),
 	)

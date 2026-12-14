@@ -43,6 +43,8 @@ type resolver struct {
 	linkErrs []*Error
 	spaces   []string
 	asserted map[string]bool
+	// rootDoc is the URL of the document being resolved, without a fragment; set by finish.
+	rootDoc string
 }
 
 // declaration records where an identifier was first declared.
@@ -65,11 +67,14 @@ func (l *Loader) newResolver() *resolver {
 		linkErrs: make([]*Error, 0),
 		spaces:   namespaceIRIs(l.Context()),
 		asserted: make(map[string]bool),
+		rootDoc:  "",
 	}
 }
 
 // finish runs link validation over a resolved tree and assembles the Document.
 func (r *resolver) finish(root Node, baseURI string) (*Document, error) {
+	r.rootDoc = dropFragment(baseURI)
+
 	if r.loader.cfg.skipLinkCheck {
 		return &Document{Root: root, Metadata: r.meta, BaseURI: baseURI}, nil
 	}

@@ -71,16 +71,24 @@ type Error struct {
 	Loc SourceLine
 	// Warning marks an advisory error that does not by itself make a document invalid.
 	Warning bool
+	// Cause is the error behind Msg, such as [ErrFetchDenied] from a fetcher; nil if none. It is not
+	// rendered (Msg already describes it) but answers [errors.Is] and [errors.As].
+	Cause error
 }
 
 // Errorf builds a leaf Error at loc with a printf-formatted message.
 func Errorf(loc SourceLine, format string, a ...any) *Error {
-	return &Error{Msg: fmt.Sprintf(format, a...), Children: nil, Loc: loc, Warning: false}
+	return &Error{Msg: fmt.Sprintf(format, a...), Children: nil, Loc: loc, Warning: false, Cause: nil}
+}
+
+// Wrapf builds a leaf Error at loc with a printf-formatted message, caused by cause.
+func Wrapf(loc SourceLine, cause error, format string, a ...any) *Error {
+	return &Error{Msg: fmt.Sprintf(format, a...), Children: nil, Loc: loc, Warning: false, Cause: cause}
 }
 
 // Warnf builds a leaf Error at loc, flagged as a warning.
 func Warnf(loc SourceLine, format string, a ...any) *Error {
-	return &Error{Msg: fmt.Sprintf(format, a...), Children: nil, Loc: loc, Warning: true}
+	return &Error{Msg: fmt.Sprintf(format, a...), Children: nil, Loc: loc, Warning: true, Cause: nil}
 }
 
 // Group builds an Error grouping child errors under a context message.
@@ -92,7 +100,7 @@ func Group(loc SourceLine, msg string, children ...*Error) *Error {
 		}
 	}
 
-	return &Error{Msg: msg, Children: kept, Loc: loc, Warning: false}
+	return &Error{Msg: msg, Children: kept, Loc: loc, Warning: false, Cause: nil}
 }
 
 // Error returns a one-line summary. Grouping nodes report their first leaf.
@@ -113,15 +121,19 @@ func (e *Error) Error() string {
 	return leaves[0].Error()
 }
 
-// Unwrap returns child errors for [errors.Is]/[errors.As] traversal.
+// Unwrap returns child errors and the cause for [errors.Is]/[errors.As] traversal.
 func (e *Error) Unwrap() []error {
-	if e == nil || len(e.Children) == 0 {
+	if e == nil || (len(e.Children) == 0 && e.Cause == nil) {
 		return nil
 	}
 
-	out := make([]error, 0, len(e.Children))
+	out := make([]error, 0, len(e.Children)+1)
 	for _, c := range e.Children {
 		out = append(out, c)
+	}
+
+	if e.Cause != nil {
+		out = append(out, e.Cause)
 	}
 
 	return out

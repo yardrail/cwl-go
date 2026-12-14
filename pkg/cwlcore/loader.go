@@ -335,7 +335,7 @@ func (l *Loader) resolve(parsed salad.Node, baseURI string) (*Document, error) {
 		return nil, err
 	}
 
-	doc, err := loaded.Loader.LoadNode(parsed, baseURI)
+	doc, err := loaded.NewLoader(documentFetcher()).LoadNode(parsed, baseURI)
 	if err != nil {
 		return nil, err
 	}

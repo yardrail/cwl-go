@@ -37,10 +37,10 @@ func (f memFetcher) FetchText(docURL string) ([]byte, error) {
 	return []byte(body), nil
 }
 
-func (f memFetcher) Exists(docURL string) bool {
+func (f memFetcher) Exists(docURL string) (bool, error) {
 	_, ok := f.docs[dropFragment(docURL)]
 
-	return ok
+	return ok, nil
 }
 
 func (f memFetcher) Normalize(base, ref string) (string, error) {
@@ -85,7 +85,7 @@ func loadMem(t *testing.T, ctx *Context, docs map[string]string, name string) (*
 	t.Helper()
 
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(docs)),
+		newMemFetcher(docs),
 		WithContext(ctx),
 		WithSkipLinkCheck(true),
 	)
@@ -302,7 +302,7 @@ func TestExplicitContextDirectives(t *testing.T) {
 func TestLoadNodeResolvesInMemoryDocuments(t *testing.T) {
 	t.Parallel()
 
-	loader := NewLoader(WithContext(schemaContext(t, identSchema)), WithSkipLinkCheck(true))
+	loader := NewLoader(nil, WithContext(schemaContext(t, identSchema)), WithSkipLinkCheck(true))
 	node := mustParse(t, "inline.yml", "id: thing\nchild:\n  id: kid\n")
 
 	doc, err := loader.LoadNode(node, "http://example.com/doc")
@@ -324,7 +324,7 @@ func TestLoaderIsConcurrencySafe(t *testing.T) {
 		docChild:   "id: kid\n",
 	}
 	loader := NewLoader(
-		WithFetcher(newMemFetcher(docs)),
+		newMemFetcher(docs),
 		WithContext(schemaContext(t, identSchema)),
 		WithSkipLinkCheck(true),
 	)
@@ -385,7 +385,7 @@ type failFetcher struct{}
 var errStubFetcher = errors.New("stub fetcher failure")
 
 func (failFetcher) FetchText(string) ([]byte, error) { return nil, errStubFetcher }
-func (failFetcher) Exists(string) bool               { return false }
+func (failFetcher) Exists(string) (bool, error)      { return false, nil }
 func (failFetcher) Normalize(_, _ string) (string, error) {
 	return "", errStubFetcher
 }
@@ -393,7 +393,7 @@ func (failFetcher) Normalize(_, _ string) (string, error) {
 func TestLoaderContextWithoutWithContext(t *testing.T) {
 	t.Parallel()
 
-	l := NewLoader()
+	l := NewLoader(nil)
 	if got := l.Context(); got == nil {
 		t.Fatal("Context() must never return nil")
 	}
@@ -406,7 +406,7 @@ func TestLoaderContextWithoutWithContext(t *testing.T) {
 func TestLoadReportsANormalizeFailure(t *testing.T) {
 	t.Parallel()
 
-	_, err := NewLoader(WithFetcher(failFetcher{})).Load("anything")
+	_, err := NewLoader(failFetcher{}).Load("anything")
 	if err == nil || !strings.Contains(err.Error(), "cannot resolve document reference") {
 		t.Errorf("Load with a failing Normalize = %v, want it to report the failure", err)
 	}
@@ -418,7 +418,7 @@ func TestParseReportsAFetchTextFailure(t *testing.T) {
 	// Normalize succeeds (delegating to the real one) but FetchText fails, so
 	// Loader.parse's own error branch is reached rather than Load's Normalize
 	// branch.
-	_, err := NewLoader(WithFetcher(normalizingStubFetcher{})).Load("doc.yml")
+	_, err := NewLoader(normalizingStubFetcher{}).Load("doc.yml")
 	if err == nil || !strings.Contains(err.Error(), "cannot fetch") {
 		t.Errorf("Load with a failing FetchText = %v, want it to report the fetch failure", err)
 	}
@@ -428,7 +428,7 @@ func TestParseReportsAFetchTextFailure(t *testing.T) {
 type normalizingStubFetcher struct{}
 
 func (normalizingStubFetcher) FetchText(string) ([]byte, error) { return nil, errStubFetcher }
-func (normalizingStubFetcher) Exists(string) bool               { return false }
+func (normalizingStubFetcher) Exists(string) (bool, error)      { return false, nil }
 func (normalizingStubFetcher) Normalize(base, ref string) (string, error) {
 	return normalizeURL(base, ref)
 }
@@ -437,6 +437,7 @@ func TestLoadNodeFallsBackToTheConfiguredBaseURL(t *testing.T) {
 	t.Parallel()
 
 	loader := NewLoader(
+		nil,
 		WithContext(schemaContext(t, identSchema)),
 		WithBaseURL("http://example.com/configured"),
 		WithSkipLinkCheck(true),
@@ -456,7 +457,7 @@ func TestLoadNodeFallsBackToTheConfiguredBaseURL(t *testing.T) {
 func TestLoadNodeReportsAResolveFailure(t *testing.T) {
 	t.Parallel()
 
-	loader := NewLoader(WithContext(schemaContext(t, identSchema)))
+	loader := NewLoader(nil, WithContext(schemaContext(t, identSchema)))
 
 	// A duplicate identifier is an error resolveMap/resolveObject raises, which
 	// reaches LoadNode's own error branch since there is no root fetch involved.

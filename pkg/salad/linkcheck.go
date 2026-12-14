@@ -111,13 +111,46 @@ func (r *resolver) checkLink(field string, term *TermDef, link string, loc Sourc
 		return resolved
 	}
 
-	if r.fetcher.Exists(link) {
+	if r.isLoaded(dropFragment(link)) {
+		return r.checkLoadedLink(field, link, loc)
+	}
+
+	exists, err := r.fetcher.Exists(link)
+	if err != nil {
+		r.linkErrs = append(r.linkErrs,
+			Wrapf(loc, err, "field %q contains a reference to %q that cannot be checked: %s", field, link, err))
+
+		return link
+	}
+
+	if exists {
 		return link
 	}
 
 	r.linkErrs = append(r.linkErrs, Errorf(loc, "field %q contains an undefined reference to %q", field, link))
 
 	return link
+}
+
+// checkLoadedLink checks a link into a document already loaded, without the fetcher: the document itself
+// exists, and a fragment of it that isKnown did not find names something it does not declare.
+func (r *resolver) checkLoadedLink(field, link string, loc SourceLine) string {
+	if strings.Contains(link, "#") {
+		r.linkErrs = append(r.linkErrs, Errorf(loc, "field %q contains an undefined reference to %q", field, link))
+	}
+
+	return link
+}
+
+// isLoaded reports whether doc is the document being resolved or one this run loaded.
+func (r *resolver) isLoaded(doc string) bool {
+	if doc == r.rootDoc {
+		return true
+	}
+
+	_, loaded := r.docs[doc]
+
+	return loaded
 }
 
 // isKnown reports whether a reference is defined in the document or vocabulary.

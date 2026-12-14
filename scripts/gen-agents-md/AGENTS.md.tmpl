@@ -28,6 +28,34 @@ This project uses [Task](https://taskfile.dev) (`Taskfile.yml`) to run common wo
   not judge what an accessor taking a decoded value does with it, or whether a
   loader another package builds with `NewLoader` has the right extensions.
 
+## Fetching
+
+- A `cwlcore.Loader` reads every document through the one `salad.Fetcher`
+  given to `cwlcore.WithFetcher`: the `LoadFile` target, `$import`/`$include`,
+  external `run:` targets and link existence checks. Without it the loader
+  fetches nothing (`salad.ErrFetchDenied`). Decoding never fetches.
+- A `salad.Loader` takes its fetcher as `NewLoader`'s first argument; nil is
+  `salad.DenyFetcher()`. No package-level variable holds a fetcher, and the
+  library never picks `salad.NewDefaultFetcher` itself: only callers (the
+  commands, the conformance drivers, tests) pass it in.
+- `cwlexec` reads File and Directory values (job-order and default Files,
+  `loadContents`, listings, `secondaryFiles`, staged inputs) only through
+  `Config.OutputResolver` / `WithJobFiles`; nil is `DenyResolver()`
+  (`ErrFileAccessDenied`), `LocalResolver()` is the built-in local one. A
+  process's `$namespaces`/`$schemas` are recorded on `ProcessBase` at decode.
+- `pkg/cwlcore/fetch_guard_test.go` enforces this by imports and use identity.
+  Each package names its I/O files (`ioFiles`: salad's `fetcher_default.go`
+  and `httpcache.go`, cwlexec's local FS, working-directory and executor
+  files; cwlcore has none). Every other file imports only what
+  `allowedImports` lists; `unsafe`, `io/ioutil`, `syscall`, `plugin`,
+  `//go:linkname` and go-yaml's file-reading decode options are banned
+  everywhere. Nothing declared in an I/O file is
+  used elsewhere except the entry points `ioEntryPoints` names. Fetcher
+  methods are called only on a `salad.Fetcher`; no package-level fetcher.
+  A new import, I/O file or entry point is a deliberate one-line change there.
+  `pkg/cwlcore/fetch_deny_test.go` and `pkg/cwlexec/files_deny_test.go` are
+  the behavioral matrices.
+
 ## Package map
 
 Package doc comments for everything under `cmd/` and `pkg/`, scraped via `go list`.

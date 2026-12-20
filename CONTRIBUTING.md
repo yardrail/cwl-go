@@ -112,8 +112,7 @@ changelog:
   to: `git commit --fixup=<sha>` + `git rebase --autosquash origin/main`.
   Fixups pass locally; CI rejects them.
 - Rebase onto `main`; no merge commits.
-- Fix wording before merging -- `CHANGELOG.md` is regenerated from history, so
-  hand edits are lost.
+- Fix wording before merging -- once on `main`, a message is permanent.
 
 Preview with `git cliff --unreleased` (notes) and `git cliff --bumped-version`.
 
@@ -122,15 +121,22 @@ Preview with `git cliff --unreleased` (notes) and `git cliff --bumped-version`.
 A release is a `vX.Y.Z` tag: the Go module version and the trigger for the
 binary release.
 
-1. On a clean `main` in sync with `origin/main`, run `task release`. It opens a
-   PR from `release/vX.Y.Z` with one `chore(release): vX.Y.Z` commit updating
-   `CHANGELOG.md`.
-2. Review it; the `CHANGELOG.md` diff is the release notes. If other PRs merge
-   first, close it and re-run `task release`.
-3. Rebase-merge. `.github/workflows/release.yml` tags the commit, publishes
+1. On a clean `main` in sync with `origin/main`, run `task release:prepare`. It
+   switches to `release/vX.Y.Z` (reset to `main` if it already exists) and
+   stages a new `## [X.Y.Z]` section at the top of `CHANGELOG.md`.
+2. Edit that section to add anything commits don't say (a summary, upgrade
+   notes). It is published as the GitHub release text and kept in
+   `CHANGELOG.md`; later releases only add sections above it.
+3. Run `task release:commit`. It commits `CHANGELOG.md` as a single
+   `chore(release): vX.Y.Z` commit, force-pushes, and opens the PR (or updates
+   the open one).
+4. Review. The PR must stay **one commit** -- the release workflow keys on it
+   being the last commit on `main`. For changes, amend it and force-push. If
+   other PRs merge first, re-run steps 1-3 from the updated `main`.
+5. Rebase-merge. `.github/workflows/release.yml` tags the commit, publishes
    `cwl-run`, `cwl-validate` and `cwl-inspect` for linux/darwin/windows ×
-   amd64/arm64 to GitHub Releases via goreleaser (`.goreleaser.yaml`), and
-   warms the Go module proxy.
+   amd64/arm64 to GitHub Releases via goreleaser (`.goreleaser.yaml`) with the
+   section as notes, and warms the Go module proxy.
 
 Don't push `v*` tags or `chore(release): v…` commits by hand -- either
 publishes a module version. Binaries get their version from Go's build info;

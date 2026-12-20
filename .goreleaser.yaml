@@ -1,0 +1,57 @@
+# goreleaser config: https://goreleaser.com/customization/
+version: 2
+
+project_name: cwl-go
+
+before:
+  hooks:
+    - go mod tidy
+    - go test ./...
+
+builds:
+  - &bin
+    id: cwl-run
+    main: ./cmd/cwl-run
+    binary: cwl-run
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - <<: *bin
+    id: cwl-validate
+    main: ./cmd/cwl-validate
+    binary: cwl-validate
+  - <<: *bin
+    id: cwl-inspect
+    main: ./cmd/cwl-inspect
+    binary: cwl-inspect
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [README.md, CHANGELOG.md]
+
+checksum:
+  name_template: checksums.txt
+
+# git-cliff owns release notes; CI passes them via --release-notes.
+changelog:
+  disable: true
+
+release:
+  github:
+    owner: yardrail
+    name: cwl-go
+  prerelease: auto

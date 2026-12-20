@@ -22,6 +22,7 @@ This project uses [Task](https://taskfile.dev) (`Taskfile.yml`) to run common wo
 - `test:conformance:run` — Run the Stage 1 CWL execution suite through cwltest (skips if cwltest is absent)
 - `docs:agents` — Regenerate AGENTS.md from scripts/gen-agents-md/AGENTS.md.tmpl and the current package docs
 - `docs:agents:check` — Fail if AGENTS.md is out of date with the template or the package docs (used in CI)
+- `release` — Open a release PR -- compute the next version from commits, update CHANGELOG.md on a release/<version> branch; merging it tags and publishes
 ## Extensions and loading
 
 - Every function that produces a `cwlcore.Process`, a `*cwlcore.Document` or a

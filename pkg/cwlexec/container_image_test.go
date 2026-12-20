@@ -87,6 +87,8 @@ func TestImageReferenceNamesWhatIsRun(t *testing.T) {
 }
 
 func TestDockerImagePullRoundTrips(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	// Daemon-required by design. A container test that skips itself when no engine is reachable
@@ -112,6 +114,8 @@ func TestDockerImagePullRoundTrips(t *testing.T) {
 }
 
 func TestDockerImageBuildsFromADockerfile(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	imgRemove(t, imgBuilt)
@@ -137,6 +141,8 @@ func TestDockerImageBuildsFromADockerfile(t *testing.T) {
 }
 
 func TestDockerImageImportsATarball(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	imgRemove(t, imgImported)

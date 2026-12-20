@@ -13,6 +13,20 @@ import (
 // filesystem, and they fail rather than skip without one: a container test that skips itself
 // reports the same thing whether the feature works or was never exercised, which is the one thing a
 // conformance-driven project cannot afford to be told.
+//
+// The one exception is -short, which a caller asks for explicitly: it is the fast subset the
+// pre-commit hook runs, with no engine reachable. Every test that needs one calls
+// ctrRequireEngine first; the full suite (and CI) runs without -short and still fails without an
+// engine.
+
+// ctrRequireEngine skips t under -short, and only then: see the note above.
+func ctrRequireEngine(t *testing.T) {
+	t.Helper()
+
+	if testing.Short() {
+		t.Skip("needs a container engine; skipped under -short")
+	}
+}
 
 // ctrRunCall builds a call whose tool runs inside a container, with any extra requirements the row
 // needs declared alongside the DockerRequirement.
@@ -43,6 +57,8 @@ func ctrWriteTool() *cwlcore.CommandLineTool {
 }
 
 func TestToolRunsInContainer(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	outputs := execSucceed(t, ctrRunCall(t, ctrWriteTool(), ctrPulled()))
@@ -58,6 +74,8 @@ func TestToolRunsInContainer(t *testing.T) {
 }
 
 func TestContainerOutputsAreNotRootOwned(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	// The concrete reason --user exists. The image's user is root, and a file root wrote into a
@@ -81,6 +99,8 @@ func TestContainerOutputsAreNotRootOwned(t *testing.T) {
 }
 
 func TestDockerOutputDirectoryOverrides(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	// dockerOutputDirectory moves where the designated output directory appears inside the
@@ -103,6 +123,8 @@ func TestDockerOutputDirectoryOverrides(t *testing.T) {
 }
 
 func TestContainerReadsAStagedInput(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	// The whole of the two-namespace argument in one run: an input file that lives outside every
@@ -121,6 +143,8 @@ func TestContainerReadsAStagedInput(t *testing.T) {
 }
 
 func TestContainerRedirectsStandardInput(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	// The redirections need no container-specific work: RunProcess opens them here and hands the
@@ -138,6 +162,8 @@ func TestContainerRedirectsStandardInput(t *testing.T) {
 }
 
 func TestContainerStagesAnAbsoluteEntryname(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	// Legal only under a DockerRequirement in requirements, and the reason the specification
@@ -157,6 +183,8 @@ func TestContainerStagesAnAbsoluteEntryname(t *testing.T) {
 }
 
 func TestContainerInvocationHandsOutputCollectionHostPaths(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	// Needs an engine, to resolve the image, but never starts a container: what it asserts is the

@@ -44,6 +44,8 @@ func TestContainerScriptIsOneShellCommand(t *testing.T) {
 // So a placement the executor bind-mounts must have a real mount point at its host path, of the
 // same kind as the bytes being mounted there.
 func TestContainerBindMountsNeverLandOnASymlink(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	staged := cwlcore.NewInitialWorkDirDirent(&cwlcore.Dirent{
@@ -115,6 +117,8 @@ func TestContainerBindMountsNeverLandOnASymlink(t *testing.T) {
 // left alone, so its only path is the durable one; a container has no such case, because "where it
 // lies" is a path the tool does not have.
 func TestContainerOutputsNameInputsWhereTheyOutliveTheStep(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	source := execSourceFile(t, execGreeting)
@@ -146,6 +150,8 @@ func TestContainerOutputsNameInputsWhereTheyOutliveTheStep(t *testing.T) {
 // connect the tool's standard input to nothing, which reads end-to-end as an output file that holds
 // "" instead of what the tool was fed.
 func TestContainerStdinOpensTheBytesRatherThanTheMountPoint(t *testing.T) {
+	ctrRequireEngine(t)
+
 	t.Parallel()
 
 	tool := execTool([]string{execCat}, execFileOut(execOutName))

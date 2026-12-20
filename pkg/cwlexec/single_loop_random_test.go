@@ -96,6 +96,21 @@ func randomRun(t *testing.T, spec *wfSpec, cfg *Config, inputs map[string]any) r
 	return randomOutcome{final: result.Outputs[portA], calls: recorder.sorted()}
 }
 
+// seedCount returns how many seeds a generated-tree sweep runs: short under -short, full otherwise.
+//
+// Seeds are not random: a sweep runs seeds 0 through n-1, and each seed deterministically generates
+// one workflow tree, so a run always tests the same trees. -short is the fast subset the pre-commit
+// hook runs, where a few trees are enough to smoke-test every path the sweeps assert they reach; the
+// full suite and CI run every seed. Each sweep sizes its short count to its own per-seed cost, so a
+// cheap sweep checks more trees than an expensive one in the same few seconds.
+func seedCount(short, full uint64) uint64 {
+	if testing.Short() {
+		return short
+	}
+
+	return full
+}
+
 // TestRandomTreesUnderCaps checks, over random workflow trees, that every cap gives the outputs and the
 // handler calls of the uncapped run, under the default loop and a serial ExecuteFunc. It explores the
 // interleavings of runs held back by MaxParallel and runs changed by completions that hand-written cases
@@ -103,7 +118,7 @@ func randomRun(t *testing.T, spec *wfSpec, cfg *Config, inputs map[string]any) r
 func TestRandomTreesUnderCaps(t *testing.T) {
 	t.Parallel()
 
-	for seed := range uint64(200) {
+	for seed := range seedCount(50, 200) {
 		r := &splitMix{state: seed}
 		spec := randomWorkflow(r, 0, 0)
 		spec.outputs = []outSpec{{name: portA, sources: spec.outputs[0].sources}}
@@ -213,7 +228,7 @@ func under(path, step string) bool {
 func TestRandomTreesWithFailures(t *testing.T) {
 	t.Parallel()
 
-	for seed := range uint64(200) {
+	for seed := range seedCount(50, 200) {
 		r := &splitMix{state: seed}
 		spec := randomWorkflow(r, 0, 4)
 		spec.outputs = []outSpec{{name: portA, sources: spec.outputs[0].sources}}

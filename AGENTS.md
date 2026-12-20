@@ -13,7 +13,8 @@ This project uses [Task](https://taskfile.dev) (`Taskfile.yml`) to run common wo
 - `generate` — Run go generate across the module
 - `lint` — Run all lints -- check only, never modifies the tree (fix with 'task build')
 - `build` — Apply auto-fixes and regenerate (go mod tidy, golangci-lint fmt/--fix, go generate, AGENTS.md), then build binaries into bin/
-- `test` — Run the test suite
+- `test` — Run the full test suite (needs a Docker daemon; container tests fail without one)
+- `test:short` — Run the fast test subset the pre-commit hook runs -- no Docker, randomized sweeps cut to a few seeds
 - `test:race` — Run the test suite under the race detector
 - `test:cover` — Run the test suite with coverage and print the per-package summary
 - `test:conformance` — Run the Stage 0 CWL parse/validate sweep (fetches the pinned cwl-v1.2 corpus; skips if unavailable)

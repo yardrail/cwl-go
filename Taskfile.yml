@@ -42,8 +42,17 @@ tasks:
         cmd: go build -o bin/{{.ITEM}} ./cmd/{{.ITEM}}
 
   test:
-    desc: Run the test suite
+    desc: Run the full test suite (needs a Docker daemon; container tests fail without one)
     cmd: go test ./...
+
+  test:short:
+    desc: Run the fast test subset the pre-commit hook runs -- no Docker, randomized sweeps cut to a few seeds
+    # Short tests must never need Docker. An unreachable daemon makes any test
+    # that forgot ctrRequireEngine fail here, rather than pass on a machine
+    # that happens to have one running.
+    env:
+      DOCKER_HOST: unix:///nonexistent/cwl-go-short-tests.sock
+    cmd: go test -short ./...
 
   test:race:
     desc: Run the test suite under the race detector

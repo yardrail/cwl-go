@@ -102,3 +102,24 @@ tasks:
         --title "chore(release): {{.VERSION}}"
         --body "Release {{.VERSION}}. Merging tags \`{{.VERSION}}\` and publishes the release (.github/workflows/release.yml)."
 
+  lint:commits:
+    desc: Fail if any commit in RANGE (default origin/main..HEAD) is not a conventional commit with an allowed type
+    vars:
+      RANGE: '{{.RANGE | default "origin/main..HEAD"}}'
+      TYPES: feat|fix|perf|refactor|docs|test|build|ci|chore|revert
+    cmd: |
+      set -o pipefail
+      git log --format='%h %s' {{.RANGE}} | {
+        bad=0
+        while IFS= read -r line; do
+          subj="${line#* }"
+          if ! printf '%s\n' "$subj" | grep -Eq '^({{.TYPES}})(\([^()]+\))?!?: .+|^Revert "'; then
+            echo "not conventional: $line" >&2
+            bad=1
+          fi
+        done
+        if [ "$bad" -ne 0 ]; then
+          echo "commit subjects must be 'type(scope): subject', type one of {{.TYPES}} (see CONTRIBUTING.md)" >&2
+        fi
+        exit "$bad"
+      }

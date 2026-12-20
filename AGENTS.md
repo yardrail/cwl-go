@@ -23,6 +23,7 @@ This project uses [Task](https://taskfile.dev) (`Taskfile.yml`) to run common wo
 - `docs:agents` — Regenerate AGENTS.md from scripts/gen-agents-md/AGENTS.md.tmpl and the current package docs
 - `docs:agents:check` — Fail if AGENTS.md is out of date with the template or the package docs (used in CI)
 - `release` — Open a release PR -- compute the next version from commits, update CHANGELOG.md on a release/<version> branch; merging it tags and publishes
+- `lint:commits` — Fail if any commit in RANGE (default origin/main..HEAD) is not a conventional commit with an allowed type
 ## Extensions and loading
 
 - Every function that produces a `cwlcore.Process`, a `*cwlcore.Document` or a

@@ -112,3 +112,22 @@ jobs:
 
       - name: docs:agents:check
         run: task docs:agents:check
+
+  commits:
+    # Every PR commit lands on main as-is (rebase merge), and git-cliff builds
+    # the changelog and version bump from them, so each must be conventional.
+    # Merge commits fail too: rebase the branch instead.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Task
+        run: sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin v3.53.1
+
+      # base.sha..head.sha, not ..HEAD: the default checkout is GitHub's
+      # synthetic merge commit, which would itself fail the check.
+      - name: lint:commits
+        run: task lint:commits RANGE=${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}

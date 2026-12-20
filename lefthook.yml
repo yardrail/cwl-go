@@ -1,0 +1,6 @@
+# Git hooks: https://lefthook.dev. Install once per clone with `lefthook install`.
+commit-msg:
+  jobs:
+    - name: conventional-commit
+      # {1} is the path to the commit message file git passes the hook.
+      run: task lint:commits FILE={1}

@@ -5,14 +5,15 @@
 #
 # Each job runs only when a staged file matches its glob. Tooling config
 # (Taskfile.yml, lefthook.yml, lint configs) is in the go job's glob, so a
-# change to it runs the full lint + test.
+# change to it runs the full lint and the short tests. The full test suite
+# (Docker, every randomized seed) runs in CI.
 glob_matcher: doublestar
 
 pre-commit:
   jobs:
     - name: go
       glob: ["**/*.go", "go.mod", "go.sum", "cmd/**", "pkg/**", "scripts/**", ".golangci.yml", ".go-arch-lint.yml", "Taskfile.yml", "lefthook.yml"]
-      run: task lint test
+      run: task lint test:short
     - name: agents-md
       # AGENTS.md is generated from the template, package docs and Taskfile.
       glob: ["cmd/**/*.go", "pkg/**/*.go", "scripts/gen-agents-md/**", "Taskfile.yml", "AGENTS.md"]

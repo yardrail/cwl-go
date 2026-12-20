@@ -54,7 +54,8 @@ When a lint fails, run `task build` and stage the result.
 ## Testing and linting
 
 ```sh
-task test         # go test ./...
+task test         # full suite: go test ./... (needs a Docker daemon)
+task test:short   # fast subset: -short, no Docker, randomized sweeps cut to a few seeds
 task test:race    # go test -race ./...
 task test:cover   # test with coverage and per-package summary
 task lint         # golangci-lint (incl. formatting), go mod tidy -diff,
@@ -64,6 +65,14 @@ task lint         # golangci-lint (incl. formatting), go mod tidy -diff,
 Both `test` and `lint` run in CI (`.github/workflows/ci.yml`) on every pull
 request and push to `main`.
 
+Short and full tests: `-short` skips what is slow or needs Docker. A test that
+needs a container engine calls `ctrRequireEngine(t)` (pkg/cwlexec) first;
+generated-tree sweeps take their seed count from `seedCount(short, full)`.
+Without `-short`, container tests still *fail* rather than skip when no engine is
+reachable, so a full run means the same thing everywhere. `test:short` points
+`DOCKER_HOST` at a socket that doesn't exist, so a Docker-dependent test
+missing the skip fails there instead of passing on a machine with Docker running.
+
 ### Git hooks
 
 `lefthook.yml` (enable with `lefthook install`) validates before each commit.
@@ -71,7 +80,7 @@ Each job runs only when a staged file matches its glob:
 
 | Job | Runs on | Runs |
 |---|---|---|
-| `go` | Go code, `go.mod`/`go.sum`, `cmd/`, `pkg/`, `scripts/`, lint configs, `Taskfile.yml`, `lefthook.yml` | `task lint test` |
+| `go` | Go code, `go.mod`/`go.sum`, `cmd/`, `pkg/`, `scripts/`, lint configs, `Taskfile.yml`, `lefthook.yml` | `task lint test:short` |
 | `agents-md` | package docs, the AGENTS.md template, `Taskfile.yml` | `task docs:agents:check` |
 | `commit-msg` | every commit | `task lint:commit-msg` |
 

@@ -131,3 +131,34 @@ jobs:
       # synthetic merge commit, which would itself fail the check.
       - name: lint:commits
         run: task lint:commits RANGE=${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+
+  build-clean:
+    # `task build` is the only thing that auto-fixes or regenerates files
+    # (go mod tidy, golangci-lint fmt/--fix, go generate, AGENTS.md). If it
+    # changes anything here, the commit skipped it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # Same pin as the lint job, and built with this Go so its formatters
+      # match the project's Go version.
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+
+      - name: Install Task
+        run: sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin v3.53.1
+
+      - run: task build
+
+      - name: Fail if task build changed anything
+        run: |
+          if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+            git status --short
+            git --no-pager diff
+            echo "::error::task build changed the tree -- run it locally and commit the result"
+            exit 1
+          fi

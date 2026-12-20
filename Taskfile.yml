@@ -78,3 +78,27 @@ tasks:
           echo "AGENTS.md is out of date -- run 'task docs:agents' and commit the result" >&2
           exit 1
         }
+
+  release:
+    desc: Open a release PR -- compute the next version from commits, update CHANGELOG.md on a release/<version> branch; merging it tags and publishes
+    preconditions:
+      - sh: test -z "$(git status --porcelain)"
+        msg: working tree is dirty
+      - sh: test "$(git rev-parse --abbrev-ref HEAD)" = main
+        msg: releases are cut from main
+      - sh: git fetch -q origin main && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+        msg: local main is not in sync with origin/main
+    vars:
+      VERSION:
+        sh: git cliff --bumped-version 2>/dev/null
+    cmds:
+      - git switch -c release/{{.VERSION}}
+      - git cliff --bump -o CHANGELOG.md
+      - git add CHANGELOG.md
+      - 'git commit -m "chore(release): {{.VERSION}}"'
+      - git push -u origin release/{{.VERSION}}
+      - >-
+        gh pr create --base main
+        --title "chore(release): {{.VERSION}}"
+        --body "Release {{.VERSION}}. Merging tags \`{{.VERSION}}\` and publishes the release (.github/workflows/release.yml)."
+

@@ -55,15 +55,16 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Notes for just this tag; CHANGELOG.md in the repo has the full history.
-      # Written outside the checkout: goreleaser refuses a dirty tree, and an
+      # The notes are this version's CHANGELOG.md section, as written in the
+      # release commit: from its "## [X.Y.Z]" heading to the next one. Written
+      # outside the checkout: goreleaser refuses a dirty tree, and an
       # untracked file in the repo counts.
       - name: Release notes
-        uses: orhun/git-cliff-action@v4
-        with:
-          args: --latest --strip header
         env:
-          OUTPUT: ${{ runner.temp }}/RELEASE_NOTES.md
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="${VERSION#v}" '/^## \[/{f = index($0, "## [" v "]") == 1} f' CHANGELOG.md > "$RUNNER_TEMP/RELEASE_NOTES.md"
+          test -s "$RUNNER_TEMP/RELEASE_NOTES.md" || { echo "::error::no CHANGELOG.md section for $VERSION"; exit 1; }
 
       - uses: goreleaser/goreleaser-action@v7
         with:

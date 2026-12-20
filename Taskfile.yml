@@ -103,8 +103,8 @@ tasks:
           exit 1
         }
 
-  release:
-    desc: Open a release PR -- compute the next version from commits, update CHANGELOG.md on a release/<version> branch; merging it tags and publishes
+  release:prepare:
+    desc: Start a release -- on release/<version> (created, or reset to main if it exists), add the next version's section to CHANGELOG.md and stage it; edit it, then run release:commit
     preconditions:
       - sh: test -z "$(git status --porcelain)"
         msg: working tree is dirty
@@ -116,15 +116,35 @@ tasks:
       VERSION:
         sh: git cliff --bumped-version 2>/dev/null
     cmds:
-      - git switch -c release/{{.VERSION}}
-      - git cliff --bump -o CHANGELOG.md
+      # -C reuses an existing release branch (e.g. after main moved), resetting it to main.
+      - git switch -C release/{{.VERSION}}
+      # Adds only the new section; earlier ones, hand edits included, are kept.
+      # --prepend needs the file to exist (the first release creates it).
+      - touch CHANGELOG.md
+      - git cliff --unreleased --bump --prepend CHANGELOG.md
+      - git add CHANGELOG.md
+      - 'echo "staged CHANGELOG.md for {{.VERSION}} -- add any notes to its section, then run: task release:commit"'
+
+  release:commit:
+    desc: Finish a release -- commit CHANGELOG.md as the single chore(release) commit, push the branch, and open the release PR unless one is open
+    preconditions:
+      - sh: git rev-parse --abbrev-ref HEAD | grep -q '^release/v'
+        msg: not on a release/<version> branch -- run task release:prepare first
+      - sh: test -z "$(git status --porcelain | grep -v ' CHANGELOG.md$')"
+        msg: only CHANGELOG.md may change in a release
+    vars:
+      VERSION:
+        sh: git rev-parse --abbrev-ref HEAD | sed 's|^release/||'
+    cmds:
       - git add CHANGELOG.md
       - 'git commit -m "chore(release): {{.VERSION}}"'
-      - git push -u origin release/{{.VERSION}}
+      # Force: a re-prepared branch replaces the previous release commit.
+      - git push --force-with-lease -u origin release/{{.VERSION}}
       - >-
+        gh pr view release/{{.VERSION}} --json state -q .state | grep -q OPEN ||
         gh pr create --base main
         --title "chore(release): {{.VERSION}}"
-        --body "Release {{.VERSION}}. Merging tags \`{{.VERSION}}\` and publishes the release (.github/workflows/release.yml)."
+        --body "Release {{.VERSION}}. Merging tags \`{{.VERSION}}\` and publishes the release (.github/workflows/release.yml), with the CHANGELOG.md section as the notes."
 
   lint:commits:
     desc: Fail on non-conventional commit subjects -- in RANGE (default origin/main..HEAD), or in the message file FILE (commit-msg hook)

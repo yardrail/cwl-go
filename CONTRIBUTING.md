@@ -4,7 +4,7 @@
 
 - Go (see `go.mod` for the minimum version)
 - [`task`](https://taskfile.dev)
-- For `task lint`:
+- For `task lint` and `task build`:
   [`golangci-lint`](https://golangci-lint.run) v2,
   [`go-arch-lint`](https://github.com/fe3dback/go-arch-lint),
   [`govulncheck`](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck),
@@ -39,9 +39,17 @@ travel with every decode. `pkg/cwlcore/api_nocompile_test.go` and
 
 ## Building
 
+Tasks that modify the tree and tasks that validate it are kept apart: only
+`task build` applies auto-fixes or writes generated output; `lint`, `test` and
+the git hooks never change a file.
+
 ```sh
-task build   # builds cwl-run, cwl-validate, cwl-inspect into bin/
+task build       # go mod tidy, golangci-lint fmt + --fix, go generate,
+                 # regenerate AGENTS.md, then build binaries into bin/
+task build:bin   # compile cwl-run, cwl-validate, cwl-inspect into bin/ only
 ```
+
+When a lint fails, run `task build` and stage the result.
 
 ## Testing and linting
 
@@ -49,11 +57,27 @@ task build   # builds cwl-run, cwl-validate, cwl-inspect into bin/
 task test         # go test ./...
 task test:race    # go test -race ./...
 task test:cover   # test with coverage and per-package summary
-task lint         # golangci-lint, go-arch-lint, govulncheck, nilaway
+task lint         # golangci-lint (incl. formatting), go mod tidy -diff,
+                  # go-arch-lint, govulncheck, nilaway -- check only
 ```
 
 Both `test` and `lint` run in CI (`.github/workflows/ci.yml`) on every pull
 request and push to `main`.
+
+### Git hooks
+
+`lefthook.yml` (enable with `lefthook install`) validates before each commit.
+Each job runs only when a staged file matches its glob:
+
+| Job | Runs on | Runs |
+|---|---|---|
+| `go` | Go code, `go.mod`/`go.sum`, `cmd/`, `pkg/`, `scripts/`, lint configs, `Taskfile.yml`, `lefthook.yml` | `task lint test` |
+| `agents-md` | package docs, the AGENTS.md template, `Taskfile.yml` | `task docs:agents:check` |
+| `commit-msg` | every commit | `task lint:commit-msg` |
+
+The hooks check the working tree, not just what is staged -- stash unstaged
+changes (`git stash -u --keep-index`) if they'd change the result.
+`git commit --no-verify` skips them; CI still runs the same checks.
 
 ## Conformance testing
 

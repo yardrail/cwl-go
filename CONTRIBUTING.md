@@ -9,6 +9,8 @@
   [`go-arch-lint`](https://github.com/fe3dback/go-arch-lint),
   [`govulncheck`](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck),
   [`go.uber.org/nilaway`](https://github.com/uber-go/nilaway)
+- [`lefthook`](https://lefthook.dev) v2 for git hooks -- run `lefthook install`
+  once per clone
 - For releases: [`git-cliff`](https://git-cliff.org) v2,
   [`goreleaser`](https://goreleaser.com) v2 (only needed for
   `task release:snapshot`; CI runs the real release)
@@ -104,8 +106,11 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org):
 PRs are **rebase-merged**: every commit on the branch lands on `main` as-is
 and becomes its own changelog line. So:
 
-- Every commit must be conventional, with one of the types above. CI's
-  `commits` job enforces this; run it locally before pushing:
+- Every commit must be conventional, with one of the types above. The
+  lefthook `commit-msg` hook checks each message as you commit
+  (`task lint:commit-msg`; `fixup!`/`squash!`/`amend!` are allowed locally so
+  you can autosquash). CI's `commits` job enforces it on the PR, where fixups
+  are rejected. To check a whole branch before pushing:
 
   ```sh
   task lint:commits                     # checks origin/main..HEAD

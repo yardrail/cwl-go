@@ -11,8 +11,8 @@ Do not hand-edit AGENTS.md directly.
 This project uses [Task](https://taskfile.dev) (`Taskfile.yml`) to run common workflows. Run `task <name>` for any of the following:
 
 - `generate` — Run go generate across the module
-- `lint` — Run all lints
-- `build` — Build the cwl-run, cwl-validate and cwl-inspect binaries into bin/
+- `lint` — Run all lints -- check only, never modifies the tree (fix with 'task build')
+- `build` — Apply auto-fixes and regenerate (go mod tidy, golangci-lint fmt/--fix, go generate, AGENTS.md), then build binaries into bin/
 - `test` — Run the test suite
 - `test:race` — Run the test suite under the race detector
 - `test:cover` — Run the test suite with coverage and print the per-package summary

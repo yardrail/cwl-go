@@ -1,4 +1,23 @@
 # Git hooks: https://lefthook.dev. Install once per clone with `lefthook install`.
+#
+# Hooks only validate -- they never modify the tree. Fix failures with
+# `task build` (auto-fixes + regeneration), then stage the result.
+#
+# Each job runs only when a staged file matches its glob. Tooling config
+# (Taskfile.yml, lefthook.yml, lint configs) is in the go job's glob, so a
+# change to it runs the full lint + test.
+glob_matcher: doublestar
+
+pre-commit:
+  jobs:
+    - name: go
+      glob: ["**/*.go", "go.mod", "go.sum", "cmd/**", "pkg/**", "scripts/**", ".golangci.yml", ".go-arch-lint.yml", "Taskfile.yml", "lefthook.yml"]
+      run: task lint test
+    - name: agents-md
+      # AGENTS.md is generated from the template, package docs and Taskfile.
+      glob: ["cmd/**/*.go", "pkg/**/*.go", "scripts/gen-agents-md/**", "Taskfile.yml", "AGENTS.md"]
+      run: task docs:agents:check
+
 commit-msg:
   jobs:
     - name: conventional-commit

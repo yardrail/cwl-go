@@ -6,11 +6,14 @@ tasks:
     cmd: go generate ./...
 
   lint:
-    desc: Run all lints
+    # Validation never modifies the tree; auto-fixes and generated output come
+    # only from `task build`. Formatting is still checked: golangci-lint run
+    # reports the formatters enabled in .golangci.yml.
+    desc: Run all lints -- check only, never modifies the tree (fix with 'task build')
     cmds:
       - golangci-lint config verify
-      - golangci-lint fmt ./...
-      - golangci-lint run --fix --max-same-issues 50 ./...
+      - golangci-lint run --max-same-issues 50 ./...
+      - go mod tidy -diff
       - go-arch-lint check
       - govulncheck ./...
       - nilaway -exclude-file-docstrings "Code generated" -exclude-test-files ./...
@@ -21,7 +24,19 @@ tasks:
     # not fail -- it silently measures the previous build, which is how a
     # conformance run reports a number for code that is not in the tree. Go's
     # own build cache already makes a no-op rebuild cheap.
-    desc: Build the cwl-run, cwl-validate and cwl-inspect binaries into bin/
+    desc: Apply auto-fixes and regenerate (go mod tidy, golangci-lint fmt/--fix, go generate, AGENTS.md), then build binaries into bin/
+    cmds:
+      - go mod tidy
+      - golangci-lint fmt ./...
+      - golangci-lint run --fix --max-same-issues 50 ./...
+      - task: generate
+      - task: docs:agents
+      - task: build:bin
+
+  build:bin:
+    # Compile only, no fixes or generation: what conformance runs need, so CI
+    # doesn't need golangci-lint or rewrite the tree there.
+    internal: true
     cmds:
       - for: ['cwl-run', 'cwl-validate', 'cwl-inspect']
         cmd: go build -o bin/{{.ITEM}} ./cmd/{{.ITEM}}
@@ -56,7 +71,7 @@ tasks:
 
   test:conformance:run:
     desc: Run the Stage 1 CWL execution suite through cwltest (skips if cwltest is absent)
-    deps: [build, test:conformance]
+    deps: [build:bin, test:conformance]
     cmd: go run ./scripts/conformance-run {{.CLI_ARGS}}
 
   docs:agents:

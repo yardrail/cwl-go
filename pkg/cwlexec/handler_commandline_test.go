@@ -698,6 +698,8 @@ func TestCommandLineToolReportsContainerFailures(t *testing.T) {
 		name: "a NetworkAccess expression that does not evaluate",
 		prepare: func(t *testing.T, call *StepCall) {
 			t.Helper()
+			// The image is acquired before the expression is evaluated.
+			ctrRequireEngine(t)
 
 			call.Requirements = execScope(
 				&cwlcore.DockerRequirement{DockerPull: ctrImage},

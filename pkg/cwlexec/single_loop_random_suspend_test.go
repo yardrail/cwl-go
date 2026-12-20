@@ -224,7 +224,7 @@ func TestRandomTreesWithSuspensions(t *testing.T) {
 	t.Parallel()
 
 	for _, tree := range randomTrees(0) {
-		for seed := range uint64(150) {
+		for seed := range seedCount(10, 150) {
 			t.Run(fmt.Sprintf("%s, seed %d", tree.name, seed), func(t *testing.T) {
 				t.Parallel()
 
@@ -385,7 +385,7 @@ func TestRandomTreesWithFailuresAndSuspensions(t *testing.T) {
 	t.Cleanup(func() { coverage.check(t) })
 
 	for _, tree := range randomTrees(4) {
-		for seed := range uint64(100) {
+		for seed := range seedCount(20, 100) {
 			t.Run(fmt.Sprintf("%s, seed %d", tree.name, seed), func(t *testing.T) {
 				t.Parallel()
 
@@ -637,7 +637,7 @@ func TestRandomTreesResumeFailedStates(t *testing.T) {
 	t.Cleanup(func() { coverage.check(t) })
 
 	for _, tree := range randomTrees(4) {
-		for seed := range uint64(300) {
+		for seed := range seedCount(20, 300) {
 			for _, onError := range []OnError{OnErrorStop, OnErrorContinue} {
 				for _, limit := range []int{0, 1} {
 					shape := executorShape{name: "inline", build: inline}

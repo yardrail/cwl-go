@@ -46,9 +46,10 @@ archives:
 checksum:
   name_template: checksums.txt
 
-# git-cliff owns release notes; CI passes them via --release-notes.
-changelog:
-  disable: true
+# Release notes are the version's CHANGELOG.md section, which CI passes via
+# --release-notes (that skips goreleaser's own changelog generation). Don't
+# set changelog.disable: it discards --release-notes too, leaving the GitHub
+# release empty.
 
 release:
   github:

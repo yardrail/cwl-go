@@ -147,31 +147,25 @@ tasks:
         --body "Release {{.VERSION}}. Merging tags \`{{.VERSION}}\` and publishes the release (.github/workflows/release.yml), with the CHANGELOG.md section as the notes."
 
   lint:commits:
-    desc: Fail on non-conventional commit subjects -- in RANGE (default origin/main..HEAD), or in the message file FILE (commit-msg hook)
+    silent: true
+    desc: Lint commit messages with commitlint (.commitlint.yaml) -- every commit in RANGE (default origin/main..HEAD)
     vars:
       RANGE: '{{.RANGE | default "origin/main..HEAD"}}'
-      # Keep in sync with commit_parsers in cliff.toml.
-      TYPES: feat|fix|perf|refactor|docs|test|build|ci|chore|revert
     cmd: |
-      set -o pipefail
-      {
-      {{- if .FILE}}
-        # A message being written: fixup!/squash!/amend! pass, since they are
-        # autosquashed before push. A RANGE check (CI) still rejects them.
-        printf 'message %s\n' "$(head -n1 '{{.FILE}}' | sed -E 's/^(fixup|squash|amend)! //')"
-      {{- else}}
-        git log --format='%h %s' {{.RANGE}}
-      {{- end}}
-      } | {
-        bad=0
-        while IFS= read -r line; do
-          if ! printf '%s\n' "${line#* }" | grep -Eq '^({{.TYPES}})(\([^()]+\))?!?: .+|^Revert "'; then
-            echo "not conventional: $line" >&2
-            bad=1
-          fi
-        done
-        if [ "$bad" -ne 0 ]; then
-          echo "commit subjects must be 'type(scope): subject', type one of {{.TYPES}} (see CONTRIBUTING.md)" >&2
+      bad=0
+      for sha in $(git rev-list --reverse {{.RANGE}}); do
+        subject="$(git log -1 --format=%s "$sha")"
+        # commitlint skips fixup!/squash!/amend! (fine while writing them);
+        # here they must already be autosquashed.
+        if printf '%s\n' "$subject" | grep -Eq '^(fixup|squash|amend)! '; then
+          echo "not autosquashed: $(git log -1 --format='%h %s' "$sha")" >&2
+          bad=1
+        elif ! out="$(git log -1 --format=%B "$sha" | commitlint lint 2>&1)"; then
+          printf '%s\n%s\n' "$(git log -1 --format='%h %s' "$sha"):" "$out" >&2
+          bad=1
         fi
-        exit "$bad"
-      }
+      done
+      if [ "$bad" -ne 0 ]; then
+        echo "see CONTRIBUTING.md (Commit messages)" >&2
+      fi
+      exit "$bad"

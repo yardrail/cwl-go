@@ -115,14 +115,22 @@ jobs:
 
   commits:
     # Every PR commit lands on main as-is (rebase merge), and git-cliff builds
-    # the changelog and version bump from them, so each must be conventional.
-    # Merge commits fail too: rebase the branch instead.
+    # the changelog and version bump from them, so each must be conventional
+    # (.commitlint.yaml). Merge commits fail too: rebase the branch instead.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # Keep in step with min-version in .commitlint.yaml and CONTRIBUTING.md.
+      - name: Install commitlint
+        run: go install github.com/conventionalcommit/commitlint@v0.13.0
 
       - name: Install Task
         run: sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin v3.53.1

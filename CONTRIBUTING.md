@@ -10,7 +10,10 @@
   [`govulncheck`](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck),
   [`go.uber.org/nilaway`](https://github.com/uber-go/nilaway)
 - [`lefthook`](https://lefthook.dev) v2 for git hooks -- run `lefthook install`
-  once per clone
+  once per clone -- and
+  [`commitlint`](https://github.com/conventionalcommit/commitlint) v0.13.0 for
+  its commit-msg hook:
+  `go install github.com/conventionalcommit/commitlint@v0.13.0`
 - For releases: [`git-cliff`](https://git-cliff.org) v2,
   [`gh`](https://cli.github.com)
 
@@ -63,7 +66,7 @@ Docker-dependent test missing its skip fails there.
 
 **Git hooks** (`lefthook install`): before each commit, Go or tooling changes
 run `task lint test:short`, and doc/Taskfile changes run
-`task docs:agents:check`; every message is checked with `task lint:commits`.
+`task docs:agents:check`; every message is checked with commitlint.
 Hooks see the working tree, not just the index -- stash unstaged changes
 (`git stash -u --keep-index`) if they'd change the result. They can be skipped;
 CI runs the same checks.
@@ -106,8 +109,9 @@ verbatim, so write it for users.
 PRs are **rebase-merged**, so every commit lands on `main` and in the
 changelog:
 
-- Every commit must be conventional. The commit-msg hook and CI's `commits`
-  job enforce it (`task lint:commits` checks `origin/main..HEAD`).
+- Every commit must be conventional. commitlint (`.commitlint.yaml`) checks
+  messages in the commit-msg hook and CI's `commits` job (`task lint:commits`
+  checks `origin/main..HEAD`): header 10–72 chars, body and footer lines ≤100.
 - Fold churn ("fix lint", "address review", `wip`) into the commit it belongs
   to: `git commit --fixup=<sha>` + `git rebase --autosquash origin/main`.
   Fixups pass locally; CI rejects them.

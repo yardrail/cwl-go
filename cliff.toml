@@ -44,6 +44,7 @@ commit_preprocessors = [
 ]
 
 # Order of groups = order in the changelog (the HTML comment sorts them).
+# Keep the types in sync with type-enum in .commitlint.yaml.
 commit_parsers = [
   { message = "^chore\\(release\\)", skip = true },
   { message = "^(wip|debug)", skip = true },

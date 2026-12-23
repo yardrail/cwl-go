@@ -25,7 +25,7 @@ This project uses [Task](https://taskfile.dev) (`Taskfile.yml`) to run common wo
 - `docs:agents:check` — Fail if AGENTS.md is out of date with the template or the package docs (used in CI)
 - `release:prepare` — Start a release -- on release/<version> (created, or reset to main if it exists), add the next version's section to CHANGELOG.md and stage it; edit it, then run release:commit
 - `release:commit` — Finish a release -- commit CHANGELOG.md as the single chore(release) commit, push the branch, and open the release PR unless one is open
-- `lint:commits` — Fail on non-conventional commit subjects -- in RANGE (default origin/main..HEAD), or in the message file FILE (commit-msg hook)
+- `lint:commits` — Lint commit messages with commitlint (.commitlint.yaml) -- every commit in RANGE (default origin/main..HEAD)
 ## Extensions and loading
 
 - Every function that produces a `cwlcore.Process`, a `*cwlcore.Document` or a
